@@ -1,0 +1,28 @@
+# YouTube Live Monitor для TerraMaster F4-424 Max.
+# Перед запуском поменяйте путь /Volume1/docker/yt-live-monitor на свой,
+# если папка с файлами лежит в другом месте.
+
+services:
+  yt-live-monitor:
+    image: node:22-alpine
+    container_name: yt-live-monitor
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "server.js"]
+    ports:
+      - "8095:8090"            # веб-интерфейс: http://IP-NAS:8095 (слева — порт на NAS, его и меняйте)
+    volumes:
+      - /Volume1/docker/yt-live-monitor/app:/app:ro
+      - /Volume1/docker/yt-live-monitor/data:/data
+    environment:
+      TELEGRAM_BOT_TOKEN: "123456789:ВСТАВЬТЕ_ТОКЕН_ОТ_BOTFATHER"
+      TELEGRAM_CHAT_ID: ""     # ваш chat_id; несколько — через запятую
+      WEB_PASSWORD: ""         # пароль на веб-страницу (логин любой); пусто — без пароля
+      POLL_MINUTES: "5"        # интервал по умолчанию (потом меняется в веб-интерфейсе или /interval)
+      NOTIFY_END: "true"       # сообщать, когда эфир закончился
+      TZ: "Asia/Tashkent"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
+      interval: 1m
+      timeout: 5s
+      retries: 3

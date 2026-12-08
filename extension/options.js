@@ -1,0 +1,160 @@
+let intervalTouched = false;
+
+async function refresh() {
+  const state = await send({ type: 'getState' });
+  if (!state || !state.channels) return;
+  const { channels, lastResults, pollMinutes } = state;
+
+  // Не перетираем значение, которое пользователь сейчас редактирует.
+  if (!intervalTouched) $('#interval').value = pollMinutes;
+  $('#count').textContent = channels.length ? `(${channels.length})` : '';
+
+  renderList($('#list'), channels, lastResults, {
+    emptyText: 'Пока никого не добавили.',
+    onDelete: async (ch) => {
+      await send({ type: 'removeChannel', key: ch.key });
+      refresh();
+    },
+  });
+}
+
+function summarize(res) {
+  if (!res?.ok) return 'Ошибка: ' + (res?.error || 'нет ответа');
+  const lines = [`Добавлено: ${res.added.length}`];
+  if (res.duplicates.length) lines.push(`Уже были в списке: ${res.duplicates.length}`);
+  if (res.invalid.length) {
+    lines.push(`Не распознано: ${res.invalid.length}`);
+    for (const i of res.invalid.slice(0, 10)) lines.push(`  • ${i.raw} — ${i.error}`);
+    if (res.invalid.length > 10) lines.push(`  … и ещё ${res.invalid.length - 10}`);
+  }
+  return lines.join('\n');
+}
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || '').replace(/^﻿/, ''));
+    fr.onerror = () => reject(fr.error);
+    fr.readAsText(file, 'utf-8');
+  });
+}
+
+// Принимает .txt (строки) или .json (массив строк / {channels:[{url}]}).
+function parseImport(text) {
+  const t = text.trim();
+  if (t.startsWith('[') || t.startsWith('{')) {
+    try {
+      const j = JSON.parse(t);
+      const arr = Array.isArray(j) ? j : (j.channels || []);
+      return { items: arr.map((x) => (typeof x === 'string' ? x : x?.url || x?.key || '')).filter(Boolean) };
+    } catch { /* не JSON — разбираем как текст */ }
+  }
+  return { text };
+}
+
+async function withBusy(btn, fn) {
+  btn.disabled = true;
+  try { await fn(); } finally { btn.disabled = false; }
+}
+
+// ---------- Одиночное добавление ----------
+$('#add').onclick = () => withBusy($('#add'), async () => {
+  const raw = $('#input').value.trim();
+  const status = $('#addStatus');
+  status.textContent = '';
+  if (!raw) return;
+
+  const res = await send({ type: 'addChannel', raw });
+  if (res?.ok) {
+    $('#input').value = '';
+    status.textContent = `Добавлен: ${res.entry.label}`;
+    refresh();
+  } else {
+    status.textContent = 'Ошибка: ' + (res?.error || 'нет ответа');
+  }
+});
+
+$('#input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('#add').click();
+});
+
+// ---------- Пакетное добавление ----------
+$('#addBatch').onclick = () => withBusy($('#addBatch'), async () => {
+  const text = $('#batch').value;
+  if (!text.trim()) return;
+  $('#batchStatus').textContent = 'Добавляю…';
+  const res = await send({ type: 'addChannels', text });
+  $('#batchStatus').textContent = summarize(res);
+  if (res?.ok && !res.invalid.length) $('#batch').value = '';
+  refresh();
+});
+
+$('#loadTxt').onclick = () => $('#txtFile').click();
+$('#txtFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const text = await readFile(file);
+  const ta = $('#batch');
+  ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + text.trim();
+  $('#batchStatus').textContent = `Загружен файл «${file.name}». Проверьте список и нажмите «Добавить все».`;
+};
+
+// ---------- Экспорт ----------
+$('#export').onclick = async () => {
+  const res = await send({ type: 'exportChannels' });
+  if (!res?.ok) { $('#ioStatus').textContent = 'Ошибка экспорта'; return; }
+  if (!res.urls.length) { $('#ioStatus').textContent = 'Список пуст — нечего экспортировать.'; return; }
+
+  const date = new Date().toISOString().slice(0, 10);
+  const body = `# YouTube Live Monitor — ${res.urls.length} каналов, ${date}\n` + res.urls.join('\n') + '\n';
+  const url = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `youtube-channels-${date}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  $('#ioStatus').textContent = `Экспортировано каналов: ${res.urls.length}`;
+};
+
+// ---------- Импорт ----------
+$('#import').onclick = () => $('#importFile').click();
+$('#importFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const replace = $('#importReplace').checked;
+  if (replace && !confirm('Текущий список каналов будет заменён содержимым файла. Продолжить?')) return;
+
+  $('#ioStatus').textContent = 'Импортирую…';
+  const payload = parseImport(await readFile(file));
+  const res = await send({ type: 'importChannels', replace, ...payload });
+  $('#ioStatus').textContent = `Файл «${file.name}»\n` + summarize(res);
+  refresh();
+};
+
+// ---------- Интервал ----------
+$('#interval').addEventListener('input', () => { intervalTouched = true; });
+
+$('#saveInterval').onclick = async () => {
+  const m = Number($('#interval').value);
+  const res = await send({ type: 'setPollMinutes', minutes: m });
+  intervalTouched = false;
+  $('#interval').value = res.minutes;
+  $('#intervalStatus').textContent = `Интервал: ${res.minutes} мин.`;
+};
+
+$('#checkNow').onclick = () => withBusy($('#checkNow'), async () => {
+  $('#intervalStatus').textContent = 'Проверяю…';
+  await send({ type: 'checkNow' });
+  $('#intervalStatus').textContent = 'Готово';
+  refresh();
+});
+
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.lastResults || changes.channels) refresh();
+});
+
+refresh();

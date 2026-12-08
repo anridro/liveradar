@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube Live Monitor</title>
+  <style>
+    :root { color-scheme: light dark; --bg:#fff; --fg:#222; --muted:#888; --line:#eee; --live:#fff2f2; --accent:#cc0000; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#161616; --fg:#e8e8e8; --muted:#999; --line:#2a2a2a; --live:#3a1a1a; } }
+    body { font: 14px system-ui, sans-serif; max-width: 780px; margin: 20px auto; padding: 0 14px; color: var(--fg); background: var(--bg); }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 15px; margin-top: 26px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+    .row { display: flex; gap: 8px; margin: 10px 0; align-items: center; flex-wrap: wrap; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 90px; padding: 8px; font: 13px ui-monospace, monospace; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 4px; }
+    input[type=number] { width: 70px; padding: 7px; }
+    button { padding: 8px 14px; cursor: pointer; border-radius: 4px; border: 1px solid var(--line); background: transparent; color: inherit; }
+    button:disabled { opacity: .5; cursor: default; }
+    .primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .muted { color: var(--muted); font-size: 12px; white-space: pre-line; }
+    ul { list-style: none; padding: 0; margin: 0; }
+    li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+    li.live { background: var(--live); }
+    .avatar { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--line); }
+    .body { flex: 1; min-width: 0; }
+    .nick { font-weight: 600; word-break: break-all; }
+    .nick a { color: inherit; text-decoration: none; }
+    .meta { font-size: 13px; margin-top: 3px; word-break: break-word; }
+    .meta a { color: #3a8ee6; text-decoration: none; }
+    .liveinfo { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 3px; }
+    .viewers { color: var(--accent); font-weight: 600; }
+    .uptime { font-variant-numeric: tabular-nums; }
+    .err { color: #d33; } .off { color: var(--muted); }
+    .del { border: none; color: var(--accent); font-size: 16px; align-self: center; padding: 4px 8px; }
+    label.inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+    #tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h1>🔴 YouTube Live Monitor</h1>
+  <div class="muted" id="summary"></div>
+
+  <h2>Каналы <span id="count" class="muted"></span></h2>
+  <div class="row" id="tabs">
+    <button data-filter="all" class="active">Все</button>
+    <button data-filter="live">В эфире</button>
+    <button id="checkNow" style="margin-left:auto">Проверить сейчас</button>
+  </div>
+  <ul id="list"></ul>
+
+  <h2>Добавить каналы</h2>
+  <div class="muted">По одной ссылке или @нику в строке (можно через пробел/запятую). Всё после # — комментарий.</div>
+  <textarea id="batch" placeholder="https://www.youtube.com/@nick1&#10;@nick2&#10;UCxxxxxxxxxxxxxxxxxxxxxx"></textarea>
+  <div class="row">
+    <button id="add" class="primary">Добавить</button>
+    <button id="loadTxt">Загрузить из .txt…</button>
+    <input id="txtFile" type="file" accept=".txt,text/plain" hidden>
+  </div>
+  <div class="muted" id="addStatus"></div>
+
+  <h2>Импорт / экспорт</h2>
+  <div class="row">
+    <a href="api/export" download><button>Экспорт в .txt</button></a>
+    <button id="import">Импорт из файла…</button>
+    <input id="importFile" type="file" accept=".txt,.json,text/plain,application/json" hidden>
+    <label class="inline"><input id="importReplace" type="checkbox"> заменить текущий список</label>
+  </div>
+  <div class="muted" id="ioStatus"></div>
+
+  <h2>Настройки</h2>
+  <div class="row">
+    <span>Проверять каждые</span>
+    <input id="interval" type="number" min="1" max="60" step="1">
+    <span>мин.</span>
+    <button id="saveInterval" class="primary">Сохранить</button>
+    <button id="testTg">Тест Telegram</button>
+  </div>
+  <div class="muted" id="setStatus"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let S = null, filter = 'all', intervalTouched = false, clockSkew = 0;
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res.json();
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function fmtDur(ms) {
+  if (!(ms >= 0)) return '';
+  const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+  const p = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
+}
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const now = () => Date.now() + clockSkew;
+
+function tick() {
+  document.querySelectorAll('[data-started]').forEach((e) => {
+    e.textContent = `⏱ в эфире ${fmtDur(now() - Number(e.dataset.started))}`;
+  });
+}
+setInterval(tick, 1000);
+
+function render() {
+  const { channels, results } = S;
+  const liveCount = channels.filter((c) => results[c.key]?.live).length;
+  $('#count').textContent = `(${channels.length}, в эфире ${liveCount})`;
+  let sum = [];
+  if (S.lastCheckAt) sum.push(`Последняя проверка: ${fmtTime(S.lastCheckAt)}`);
+  if (S.nextCheckAt) sum.push(`следующая: ${fmtTime(S.nextCheckAt)}`);
+  sum.push(S.telegram.configured
+    ? (S.telegram.chats ? `Telegram: подключён (${S.telegram.chats} чат.)` : 'Telegram: не задан TELEGRAM_CHAT_ID')
+    : 'Telegram: не задан TELEGRAM_BOT_TOKEN');
+  $('#summary').textContent = sum.join(' · ');
+  if (!intervalTouched) $('#interval').value = S.pollMinutes;
+
+  const list = $('#list');
+  list.innerHTML = '';
+  const items = [...channels]
+    .sort((a, b) => (results[b.key]?.live ? 1 : 0) - (results[a.key]?.live ? 1 : 0))
+    .filter((c) => filter === 'all' || results[c.key]?.live);
+  if (!items.length) {
+    list.appendChild(el('li', 'muted', channels.length ? 'Сейчас никто не в эфире.' : 'Пока никого не добавили.'));
+    return;
+  }
+  for (const ch of items) {
+    const r = results[ch.key] || {};
+    const li = el('li'); if (r.live) li.classList.add('live');
+    const img = el('img', 'avatar'); img.referrerPolicy = 'no-referrer'; img.alt = '';
+    if (r.avatar) img.src = r.avatar;
+    li.appendChild(img);
+
+    const body = el('div', 'body');
+    const nick = el('div', 'nick');
+    const na = el('a', null, r.handle || r.channelTitle || ch.label);
+    na.href = ch.url; na.target = '_blank'; na.rel = 'noopener';
+    nick.appendChild(na); body.appendChild(nick);
+
+    const meta = el('div', 'meta');
+    if (r.error) meta.appendChild(el('span', 'err', `ошибка: ${r.error}`));
+    if (r.live) {
+      const a = el('a', null, r.title || '—'); a.href = r.url || '#'; a.target = '_blank'; a.rel = 'noopener';
+      meta.appendChild(a);
+      const info = el('div', 'liveinfo');
+      if (r.viewers) info.appendChild(el('span', 'viewers', `Зрителей: ${r.viewers}`));
+      if (r.startedAt) {
+        const t = el('span', 'uptime'); t.dataset.started = r.startedAt; t.title = `Начало: ${fmtTime(r.startedAt)}`;
+        info.appendChild(t);
+      }
+      if (info.childNodes.length) meta.appendChild(info);
+    } else if (!r.error) {
+      meta.appendChild(el('span', 'off', r.checkedAt ? 'не в эфире' : 'ещё не проверялся'));
+    }
+    body.appendChild(meta);
+    li.appendChild(body);
+
+    const del = el('button', 'del', '✕'); del.title = 'Удалить';
+    del.onclick = async () => {
+      if (!confirm(`Удалить ${na.textContent}?`)) return;
+      await api('DELETE', 'api/channels/' + encodeURIComponent(ch.key));
+      refresh();
+    };
+    li.appendChild(del);
+    list.appendChild(li);
+  }
+  tick();
+}
+
+async function refresh() {
+  S = await api('GET', 'api/state');
+  clockSkew = S.now - Date.now();
+  render();
+}
+
+function summarize(r) {
+  if (!r?.ok) return 'Ошибка: ' + (r?.error || 'нет ответа');
+  const lines = [`Добавлено: ${r.added.length}`];
+  if (r.duplicates.length) lines.push(`Уже были в списке: ${r.duplicates.length}`);
+  if (r.invalid.length) {
+    lines.push(`Не распознано: ${r.invalid.length}`);
+    for (const i of r.invalid.slice(0, 10)) lines.push(`  • ${i.raw} — ${i.error}`);
+  }
+  return lines.join('\n');
+}
+async function busy(btn, fn) { btn.disabled = true; try { await fn(); } finally { btn.disabled = false; } }
+const readFile = (f) => f.text().then((t) => t.replace(/^﻿/, ''));
+
+document.querySelectorAll('#tabs [data-filter]').forEach((b) => b.onclick = () => {
+  filter = b.dataset.filter;
+  document.querySelectorAll('#tabs [data-filter]').forEach((x) => x.classList.toggle('active', x === b));
+  render();
+});
+
+$('#checkNow').onclick = () => busy($('#checkNow'), async () => {
+  $('#checkNow').textContent = 'Проверяю…';
+  await api('POST', 'api/check');
+  $('#checkNow').textContent = 'Проверить сейчас';
+  refresh();
+});
+
+$('#add').onclick = () => busy($('#add'), async () => {
+  const text = $('#batch').value;
+  if (!text.trim()) return;
+  $('#addStatus').textContent = 'Добавляю…';
+  const r = await api('POST', 'api/channels', { text });
+  $('#addStatus').textContent = summarize(r);
+  if (r.ok && !r.invalid.length) $('#batch').value = '';
+  refresh();
+});
+
+$('#loadTxt').onclick = () => $('#txtFile').click();
+$('#txtFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  const t = await readFile(f);
+  $('#batch').value = ($('#batch').value.trim() ? $('#batch').value.trim() + '\n' : '') + t.trim();
+  $('#addStatus').textContent = `Загружен «${f.name}». Проверьте список и нажмите «Добавить».`;
+};
+
+$('#import').onclick = () => $('#importFile').click();
+$('#importFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  const replace = $('#importReplace').checked;
+  if (replace && !confirm('Текущий список будет заменён содержимым файла. Продолжить?')) return;
+  $('#ioStatus').textContent = 'Импортирую…';
+  const r = await api('POST', 'api/import', { text: await readFile(f), replace });
+  $('#ioStatus').textContent = `Файл «${f.name}»\n` + summarize(r);
+  refresh();
+};
+
+$('#interval').oninput = () => { intervalTouched = true; };
+$('#saveInterval').onclick = async () => {
+  const r = await api('POST', 'api/interval', { minutes: Number($('#interval').value) });
+  intervalTouched = false;
+  $('#setStatus').textContent = `Интервал: ${r.minutes} мин.`;
+  refresh();
+};
+$('#testTg').onclick = () => busy($('#testTg'), async () => {
+  const r = await api('POST', 'api/test-telegram');
+  $('#setStatus').textContent = r.ok ? 'Сообщение отправлено — проверьте Telegram' : 'Ошибка: ' + r.error;
+});
+
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>

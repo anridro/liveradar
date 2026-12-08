@@ -1,0 +1,700 @@
+'use strict';
+// YouTube Live Monitor — серверная версия для NAS.
+// Без внешних зависимостей: только Node.js 20+ (встроенные fetch, http, fs).
+
+const http = require('node:http');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+
+// ---------- Настройки из окружения ----------
+const ENV = {
+  token: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
+  chatIds: (process.env.TELEGRAM_CHAT_ID || '').split(/[,\s]+/).filter(Boolean),
+  port: Number(process.env.PORT) || 8090,
+  dataDir: process.env.DATA_DIR || '/data',
+  webPassword: process.env.WEB_PASSWORD || '',
+  tz: process.env.TZ || 'Asia/Tashkent',
+  notifyEnd: !/^(0|false|no)$/i.test(process.env.NOTIFY_END || 'true'),
+  defaultPoll: Number(process.env.POLL_MINUTES) || 5,
+};
+
+const STATE_FILE = path.join(ENV.dataDir, 'state.json');
+const FETCH_TIMEOUT_MS = 20000;
+const CHECK_CONCURRENCY = 3;
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+// ---------- Хранилище (JSON-файл) ----------
+let state = { channels: [], results: {}, pollMinutes: ENV.defaultPoll, tgOffset: 0 };
+
+function loadState() {
+  try {
+    const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    state = { ...state, ...s };
+  } catch (e) {
+    if (e.code !== 'ENOENT') log('Не удалось прочитать state.json:', e.message);
+  }
+}
+
+let saveChain = Promise.resolve();
+function saveState() {
+  saveChain = saveChain.then(async () => {
+    await fsp.mkdir(ENV.dataDir, { recursive: true });
+    const tmp = STATE_FILE + '.tmp';
+    await fsp.writeFile(tmp, JSON.stringify(state, null, 2));
+    await fsp.rename(tmp, STATE_FILE);
+  }).catch((e) => log('Ошибка записи state.json:', e.message));
+  return saveChain;
+}
+
+// ---------- HTTP к YouTube ----------
+async function fetchText(url) {
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': UA,
+      'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
+      // Обходит страницу согласия с cookies (актуально для ЕС).
+      Cookie: 'SOCS=CAI; CONSENT=YES+1',
+    },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.text();
+}
+
+// ---------- Нормализация ввода ----------
+const HANDLE_RE = /^[\p{L}\p{N}_.\-·]{1,100}$/u;
+const CHANNEL_ID_RE = /^UC[\w-]{22}$/;
+
+function entryForHandle(handle) {
+  const h = '@' + handle.replace(/^@/, '');
+  return { key: h, label: h, url: `https://www.youtube.com/${encodeURIComponent(h).replace(/^%40/, '@')}` };
+}
+function entryForChannelId(id) {
+  return { key: `channel/${id}`, label: `channel/${id}`, url: `https://www.youtube.com/channel/${id}` };
+}
+
+function normalizeChannelInput(raw) {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  if (CHANNEL_ID_RE.test(s)) return entryForChannelId(s);
+
+  if (/^https?:\/\//i.test(s) || /(^|\.)youtube\.com\//i.test(s)) {
+    try {
+      const u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s);
+      if (!/(^|\.)youtube\.com$/i.test(u.hostname)) return null;
+      const parts = u.pathname.split('/').filter(Boolean).map((p) => {
+        try { return decodeURIComponent(p); } catch { return p; }
+      });
+      const at = parts.find((p) => p.startsWith('@'));
+      if (at && HANDLE_RE.test(at.slice(1))) return entryForHandle(at);
+      const ci = parts.indexOf('channel');
+      if (ci !== -1 && CHANNEL_ID_RE.test(parts[ci + 1] || '')) return entryForChannelId(parts[ci + 1]);
+      if ((parts[0] === 'c' || parts[0] === 'user') && parts[1]) {
+        return { resolveUrl: `https://www.youtube.com/${parts[0]}/${encodeURIComponent(parts[1])}` };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  const nick = s.replace(/^@/, '');
+  return HANDLE_RE.test(nick) ? entryForHandle(nick) : null;
+}
+
+async function resolveLegacyUrl(url) {
+  const html = await fetchText(url);
+  const m =
+    html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]{22})"/) ||
+    html.match(/"externalId":"(UC[\w-]{22})"/) ||
+    html.match(/"channelId":"(UC[\w-]{22})"/);
+  if (!m) throw new Error('не удалось определить channel id');
+  return entryForChannelId(m[1]);
+}
+
+async function toEntry(raw) {
+  const norm = normalizeChannelInput(raw);
+  if (!norm) throw new Error('не распознан канал');
+  return norm.key ? norm : resolveLegacyUrl(norm.resolveUrl);
+}
+
+function splitInput(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/(^|\s)#.*$/, '').trim())
+    .flatMap((l) => l.split(/[\s,;]+/))
+    .filter(Boolean);
+}
+
+async function addMany(rawItems) {
+  const result = { added: [], duplicates: [], invalid: [] };
+  const keys = new Set(state.channels.map((c) => c.key.toLowerCase()));
+  for (const raw of rawItems) {
+    let entry;
+    try { entry = await toEntry(raw); } catch (e) { result.invalid.push({ raw, error: e.message }); continue; }
+    const k = entry.key.toLowerCase();
+    if (keys.has(k)) { result.duplicates.push(raw); continue; }
+    keys.add(k);
+    state.channels.push({ key: entry.key, label: entry.label, url: entry.url });
+    result.added.push(entry.label);
+  }
+  await saveState();
+  if (result.added.length) checkAll();
+  return result;
+}
+
+async function removeChannel(key) {
+  const before = state.channels.length;
+  state.channels = state.channels.filter((c) => c.key !== key);
+  delete state.results[key];
+  await saveState();
+  return state.channels.length !== before;
+}
+
+// ---------- Парсинг страниц YouTube ----------
+function extractJsonVar(html, marker) {
+  const start = html.indexOf(marker);
+  if (start === -1) return null;
+  const jsonStart = html.indexOf('{', start + marker.length);
+  if (jsonStart === -1) return null;
+  let depth = 0, inStr = false, esc = false, end = -1;
+  for (let i = jsonStart; i < html.length; i++) {
+    const ch = html[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  if (end === -1) return null;
+  try { return JSON.parse(html.slice(jsonStart, end)); } catch { return null; }
+}
+
+function collectAll(obj, key, out = []) {
+  if (!obj || typeof obj !== 'object') return out;
+  if (Array.isArray(obj)) { for (const v of obj) collectAll(v, key, out); return out; }
+  if (obj[key]) out.push(obj[key]);
+  for (const k in obj) collectAll(obj[k], key, out);
+  return out;
+}
+
+function lockupBadges(lockup) {
+  const res = [];
+  for (const o of lockup?.contentImage?.thumbnailViewModel?.overlays || []) {
+    const badges = o?.thumbnailBottomOverlayViewModel?.badges || o?.thumbnailOverlayBadgeViewModel?.thumbnailBadges || [];
+    for (const b of badges) if (b.thumbnailBadgeViewModel) res.push(b.thumbnailBadgeViewModel);
+  }
+  return res;
+}
+const isLiveBadge = (b) =>
+  b.badgeStyle === 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' || /В ЭФИРЕ|^LIVE$/i.test(b.text || '');
+
+const VIEWERS_HINT = /зрител|смотр|watching|viewers/i;
+const NUMBER_RE = /\d[\d\s.,  ]*(?:\s*(?:тыс\.?|млн|млрд|K|M|B))?/i;
+
+function extractViewers(rows) {
+  for (const row of rows || []) {
+    for (const part of row.metadataParts || []) {
+      const t = part?.text?.content || '';
+      if (VIEWERS_HINT.test(t)) {
+        const m = t.match(NUMBER_RE);
+        if (m) return m[0].replace(/[  ]/g, ' ').trim();
+      }
+    }
+  }
+  return null;
+}
+
+function extractChannelHeader(data) {
+  const header = collectAll(data, 'pageHeaderViewModel')[0];
+  let avatar = null, handle = null, title = null;
+  if (header) {
+    const sources = header?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources || [];
+    const best = sources.slice().sort((a, b) => (b.width || 0) - (a.width || 0))[0];
+    if (best?.url) avatar = best.url.startsWith('//') ? 'https:' + best.url : best.url;
+    for (const row of header?.metadata?.contentMetadataViewModel?.metadataRows || []) {
+      for (const part of row.metadataParts || []) {
+        const t = part?.text?.content || '';
+        if (t.startsWith('@') && !handle) handle = t;
+      }
+    }
+    title = header?.title?.dynamicTextViewModel?.text?.content || null;
+  }
+  return { avatar, handle, title };
+}
+
+function parseChannelPage(html) {
+  const data = extractJsonVar(html, 'var ytInitialData =') || extractJsonVar(html, 'window["ytInitialData"] =');
+  if (!data) throw new Error('нет ytInitialData (страница согласия или капча?)');
+  const { avatar, handle, title: channelTitle } = extractChannelHeader(data);
+  const base = { live: false, avatar, handle, channelTitle };
+
+  for (const lockup of collectAll(data, 'lockupViewModel')) {
+    if (!lockupBadges(lockup).some(isLiveBadge)) continue;
+    const meta = lockup?.metadata?.lockupMetadataViewModel;
+    return {
+      ...base, live: true,
+      videoId: lockup.contentId || null,
+      title: meta?.title?.content || '',
+      viewers: extractViewers(meta?.metadata?.contentMetadataViewModel?.metadataRows),
+    };
+  }
+  for (const v of collectAll(data, 'videoRenderer')) {
+    const live =
+      (v.thumbnailOverlays || []).some((o) => o.thumbnailOverlayTimeStatusRenderer?.style === 'LIVE') ||
+      (v.badges || []).some((b) => b.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW');
+    if (!live) continue;
+    const vc = v.viewCountText?.runs?.map((r) => r.text).join('') || v.viewCountText?.simpleText || '';
+    const m = vc.match(NUMBER_RE);
+    return {
+      ...base, live: true,
+      videoId: v.videoId || null,
+      title: v.title?.runs?.map((r) => r.text).join('') || v.title?.simpleText || '',
+      viewers: m ? m[0].trim() : null,
+    };
+  }
+  return base;
+}
+
+async function fetchStreamStart(videoId) {
+  const html = await fetchText(`https://www.youtube.com/watch?v=${videoId}`);
+  const m = html.match(/"liveBroadcastDetails":\{[^}]*?"startTimestamp":"([^"]+)"/) || html.match(/"startTimestamp":"([^"]+)"/);
+  const t = m ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+// ---------- Форматирование ----------
+function formatDuration(ms) {
+  if (!(ms >= 0)) return '';
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const p = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
+}
+const timeFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: ENV.tz, hour: '2-digit', minute: '2-digit' });
+const formatTime = (ts) => timeFmt.format(new Date(ts));
+const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const nameOf = (ch, r = {}) => r.handle || r.channelTitle || ch.label;
+
+// ---------- Telegram ----------
+const TG = ENV.token ? `https://api.telegram.org/bot${ENV.token}` : null;
+
+async function tg(method, body, timeoutMs = 20000) {
+  if (!TG) throw new Error('TELEGRAM_BOT_TOKEN не задан');
+  const isForm = body instanceof FormData;
+  const res = await fetch(`${TG}/${method}`, {
+    method: 'POST',
+    headers: isForm ? undefined : { 'Content-Type': 'application/json' },
+    body: isForm ? body : JSON.stringify(body || {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const j = await res.json().catch(() => ({ ok: false, description: 'HTTP ' + res.status }));
+  if (!j.ok) throw new Error(j.description || 'Telegram error');
+  return j.result;
+}
+
+async function broadcast(fn) {
+  for (const chatId of ENV.chatIds) {
+    try { await fn(chatId); } catch (e) { log(`Telegram → ${chatId}:`, e.message); }
+  }
+}
+
+function liveCaption(ch, r) {
+  const lines = [`🔴 <b>${esc(nameOf(ch, r))}</b> в эфире`, '', esc(r.title || 'Прямой эфир')];
+  const extra = [];
+  if (r.startedAt) extra.push(`⏱ начало в ${formatTime(r.startedAt)} (${formatDuration(Date.now() - r.startedAt)} назад)`);
+  if (r.viewers) extra.push(`👁 ${esc(r.viewers)} зрителей`);
+  if (extra.length) lines.push('', ...extra);
+  return lines.join('\n');
+}
+
+async function notifyLive(ch, r) {
+  const caption = liveCaption(ch, r);
+  const reply_markup = r.url ? { inline_keyboard: [[{ text: '▶️ Смотреть', url: r.url }]] } : undefined;
+  await broadcast(async (chat_id) => {
+    try {
+      await tg('sendPhoto', {
+        chat_id, caption, parse_mode: 'HTML', reply_markup,
+        photo: `https://i.ytimg.com/vi/${r.videoId}/hqdefault_live.jpg?t=${Date.now()}`,
+      });
+    } catch {
+      await tg('sendMessage', { chat_id, text: caption, parse_mode: 'HTML', reply_markup });
+    }
+  });
+}
+
+async function notifyEnd(ch, prev) {
+  const dur = prev.startedAt ? ` — длился ${formatDuration(Date.now() - prev.startedAt)}` : '';
+  const text = `⚫ <b>${esc(nameOf(ch, prev))}</b> завершил эфир${dur}`;
+  await broadcast((chat_id) => tg('sendMessage', { chat_id, text, parse_mode: 'HTML', disable_notification: true }));
+}
+
+// ---------- Проверка ----------
+async function checkChannel(ch, prev) {
+  try {
+    const parsed = parseChannelPage(await fetchText(ch.url + '/streams'));
+    const r = {
+      ...parsed,
+      url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null,
+      notifiedVideoId: prev.notifiedVideoId || null,
+      checkedAt: Date.now(),
+    };
+    if (r.live && r.videoId) {
+      if (prev.videoId === r.videoId && prev.startedAt) r.startedAt = prev.startedAt;
+      else { try { r.startedAt = await fetchStreamStart(r.videoId); } catch { r.startedAt = null; } }
+      if (r.notifiedVideoId !== r.videoId) {
+        r.notifiedVideoId = r.videoId;
+        log(`LIVE: ${nameOf(ch, r)} — ${r.title}`);
+        await notifyLive(ch, r);
+      }
+    } else if (prev.live && ENV.notifyEnd) {
+      log(`END: ${nameOf(ch, prev)}`);
+      await notifyEnd(ch, prev);
+    }
+    return r;
+  } catch (e) {
+    const msg = e?.name === 'TimeoutError' ? 'таймаут'
+      : (e?.message || String(e)) + (e?.cause?.code ? ` (${e.cause.code})` : '');
+    // При ошибке сохраняем прежний статус эфира, чтобы не было ложных «завершил эфир».
+    return { ...prev, error: msg, checkedAt: Date.now() };
+  }
+}
+
+async function doCheckAll() {
+  const channels = state.channels.slice();
+  let i = 0;
+  const worker = async () => {
+    while (i < channels.length) {
+      const ch = channels[i++];
+      const r = await checkChannel(ch, state.results[ch.key] || {});
+      // Канал могли удалить во время проверки.
+      if (state.channels.some((c) => c.key === ch.key)) state.results[ch.key] = r;
+    }
+  };
+  await Promise.all(Array.from({ length: CHECK_CONCURRENCY }, worker));
+  state.lastCheckAt = Date.now();
+  await saveState();
+}
+
+let checkPromise = null, rerun = false;
+function checkAll() {
+  if (checkPromise) { rerun = true; return checkPromise; }
+  checkPromise = (async () => {
+    try { do { rerun = false; await doCheckAll(); } while (rerun); }
+    catch (e) { log('Ошибка проверки:', e); }
+    finally { checkPromise = null; }
+  })();
+  return checkPromise;
+}
+
+let pollTimer = null;
+function schedule() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => { await checkAll(); schedule(); }, state.pollMinutes * 60000);
+  state.nextCheckAt = Date.now() + state.pollMinutes * 60000;
+}
+
+function setPollMinutes(m) {
+  state.pollMinutes = Math.max(1, Math.min(60, Math.round(Number(m)) || 5));
+  saveState();
+  schedule();
+  return state.pollMinutes;
+}
+
+const exportText = () =>
+  `# YouTube Live Monitor — ${state.channels.length} каналов, ${new Date().toISOString().slice(0, 10)}\n` +
+  state.channels.map((c) => c.url).join('\n') + '\n';
+
+function parseImport(text) {
+  const t = String(text || '').replace(/^﻿/, '').trim();
+  if (t.startsWith('[') || t.startsWith('{')) {
+    try {
+      const j = JSON.parse(t);
+      const arr = Array.isArray(j) ? j : (j.channels || []);
+      return arr.map((x) => (typeof x === 'string' ? x : x?.url || x?.key || '')).filter(Boolean);
+    } catch { /* не JSON */ }
+  }
+  return splitInput(t);
+}
+
+function summarize(r) {
+  const lines = [`Добавлено: ${r.added.length}`];
+  if (r.duplicates.length) lines.push(`Уже были: ${r.duplicates.length}`);
+  if (r.invalid.length) {
+    lines.push(`Не распознано: ${r.invalid.length}`);
+    for (const i of r.invalid.slice(0, 10)) lines.push(`• ${i.raw} — ${i.error}`);
+  }
+  return lines.join('\n');
+}
+
+// ---------- Команды бота ----------
+const HELP = [
+  '<b>YouTube Live Monitor</b>',
+  '/live — кто сейчас в эфире',
+  '/list — все каналы (с номерами)',
+  '/add ссылки… — добавить (можно списком, по строке)',
+  '/del N или @ник — удалить канал',
+  '/check — проверить сейчас',
+  '/interval N — интервал проверки, мин',
+  '/export — выгрузить список в .txt',
+  'Пришлите .txt-файл — каналы из него будут добавлены.',
+].join('\n');
+
+function listText(onlyLive) {
+  const now = Date.now();
+  const rows = [];
+  state.channels.forEach((ch, idx) => {
+    const r = state.results[ch.key] || {};
+    if (onlyLive && !r.live) return;
+    let st;
+    if (r.live) {
+      st = `🔴 <a href="${esc(r.url)}">${esc(r.title || 'эфир')}</a>`;
+      if (r.startedAt) st += ` · ⏱ ${formatDuration(now - r.startedAt)}`;
+      if (r.viewers) st += ` · 👁 ${esc(r.viewers)}`;
+    } else if (r.error) st = `⚠️ ${esc(r.error)}`;
+    else st = r.checkedAt ? '⚪ не в эфире' : '… ещё не проверялся';
+    rows.push(`${onlyLive ? '' : `${idx + 1}. `}<b>${esc(nameOf(ch, r))}</b>\n   ${st}`);
+  });
+  if (!state.channels.length) return 'Список каналов пуст. Добавьте: /add @nick';
+  if (!rows.length) return onlyLive ? 'Сейчас никто не в эфире.' : 'Пусто.';
+  return rows.join('\n');
+}
+
+async function reply(chat_id, text, extra = {}) {
+  // Telegram ограничивает сообщение 4096 символами — режем по строкам.
+  const chunks = [];
+  let cur = '';
+  for (const line of text.split('\n')) {
+    if ((cur + '\n' + line).length > 3900) { chunks.push(cur); cur = line; }
+    else cur = cur ? cur + '\n' + line : line;
+  }
+  if (cur) chunks.push(cur);
+  for (const c of chunks) {
+    await tg('sendMessage', { chat_id, text: c, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
+  }
+}
+
+async function handleUpdate(u) {
+  const msg = u.message;
+  if (!msg) return;
+  const chatId = String(msg.chat.id);
+
+  if (!ENV.chatIds.includes(chatId)) {
+    await tg('sendMessage', {
+      chat_id: chatId,
+      text: `Этот чат не подключён. Ваш chat_id: ${chatId}\nДобавьте его в TELEGRAM_CHAT_ID и перезапустите контейнер.`,
+    });
+    return;
+  }
+
+  if (msg.document) {
+    const f = await tg('getFile', { file_id: msg.document.file_id });
+    const res = await fetch(`https://api.telegram.org/file/bot${ENV.token}/${f.file_path}`, { signal: AbortSignal.timeout(30000) });
+    const items = parseImport(await res.text());
+    await reply(chatId, 'Импорт из файла:\n' + esc(summarize(await addMany(items))));
+    return;
+  }
+
+  const text = (msg.text || '').trim();
+  const [cmdRaw, ...rest] = text.split(/\s+/);
+  const cmd = cmdRaw.toLowerCase().replace(/@\w+$/, '');
+  const arg = text.slice(cmdRaw.length).trim();
+
+  switch (cmd) {
+    case '/start': case '/help':
+      return reply(chatId, HELP);
+    case '/live':
+      return reply(chatId, listText(true));
+    case '/list':
+      return reply(chatId, listText(false));
+    case '/add': {
+      if (!arg) return reply(chatId, 'Пример: /add @nick https://www.youtube.com/@other');
+      return reply(chatId, esc(summarize(await addMany(splitInput(arg)))));
+    }
+    case '/del': case '/remove': {
+      const a = rest[0] || '';
+      let ch = /^\d+$/.test(a) ? state.channels[Number(a) - 1] : null;
+      if (!ch && a) {
+        const norm = normalizeChannelInput(a);
+        const key = norm?.key?.toLowerCase();
+        ch = state.channels.find((c) => c.key.toLowerCase() === key ||
+          (state.results[c.key]?.handle || '').toLowerCase() === a.toLowerCase());
+      }
+      if (!ch) return reply(chatId, 'Не нашёл канал. Номер смотрите в /list');
+      await removeChannel(ch.key);
+      return reply(chatId, `Удалён: ${esc(nameOf(ch, state.results[ch.key]))}`);
+    }
+    case '/check':
+      await reply(chatId, 'Проверяю…');
+      await checkAll();
+      return reply(chatId, listText(true));
+    case '/interval': {
+      if (!rest[0]) return reply(chatId, `Интервал: ${state.pollMinutes} мин. Изменить: /interval 3`);
+      return reply(chatId, `Интервал: ${setPollMinutes(rest[0])} мин.`);
+    }
+    case '/export': {
+      const fd = new FormData();
+      fd.append('chat_id', chatId);
+      fd.append('document', new Blob([exportText()], { type: 'text/plain' }),
+        `youtube-channels-${new Date().toISOString().slice(0, 10)}.txt`);
+      return tg('sendDocument', fd, 30000);
+    }
+    default: {
+      // Просто прислали ссылки без команды — добавляем.
+      const items = splitInput(text);
+      if (items.length && items.every((i) => normalizeChannelInput(i))) {
+        return reply(chatId, esc(summarize(await addMany(items))));
+      }
+      return reply(chatId, HELP);
+    }
+  }
+}
+
+async function pollTelegram() {
+  if (!TG) return;
+  try {
+    await tg('setMyCommands', {
+      commands: [
+        { command: 'live', description: 'Кто сейчас в эфире' },
+        { command: 'list', description: 'Все каналы' },
+        { command: 'add', description: 'Добавить каналы' },
+        { command: 'del', description: 'Удалить канал' },
+        { command: 'check', description: 'Проверить сейчас' },
+        { command: 'interval', description: 'Интервал проверки' },
+        { command: 'export', description: 'Выгрузить список' },
+        { command: 'help', description: 'Справка' },
+      ],
+    });
+    await tg('deleteWebhook', {});
+  } catch (e) { log('Telegram init:', e.message); }
+
+  for (;;) {
+    try {
+      const updates = await tg('getUpdates', { offset: state.tgOffset || 0, timeout: 50, allowed_updates: ['message'] }, 65000);
+      for (const u of updates) {
+        state.tgOffset = u.update_id + 1;
+        try { await handleUpdate(u); } catch (e) { log('Команда бота:', e.message); }
+      }
+      if (updates.length) saveState();
+    } catch (e) {
+      log('getUpdates:', e.message);
+      await new Promise((r) => setTimeout(r, 10000));
+    }
+  }
+}
+
+// ---------- Веб-интерфейс и API ----------
+const INDEX_HTML = path.join(__dirname, 'index.html');
+
+function readBody(req, limit = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('слишком большой запрос')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+
+function authorized(req) {
+  if (!ENV.webPassword) return true;
+  const h = req.headers.authorization || '';
+  if (!h.startsWith('Basic ')) return false;
+  const [, pass] = Buffer.from(h.slice(6), 'base64').toString().split(/:(.*)/s);
+  return pass === ENV.webPassword;
+}
+
+const publicState = () => ({
+  channels: state.channels,
+  results: state.results,
+  pollMinutes: state.pollMinutes,
+  lastCheckAt: state.lastCheckAt || null,
+  nextCheckAt: state.nextCheckAt || null,
+  telegram: { configured: !!TG, chats: ENV.chatIds.length },
+  now: Date.now(),
+});
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (req.url === '/health') return sendJson(res, 200, { ok: true });
+    if (!authorized(req)) {
+      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="YouTube Live Monitor", charset="UTF-8"' });
+      return res.end('Нужен пароль');
+    }
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    const body = async () => { const t = await readBody(req); return t ? JSON.parse(t) : {}; };
+
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return fs.createReadStream(INDEX_HTML).pipe(res);
+    }
+    if (req.method === 'GET' && p === '/api/state') return sendJson(res, 200, publicState());
+
+    if (req.method === 'POST' && p === '/api/channels') {
+      const b = await body();
+      return sendJson(res, 200, { ok: true, ...(await addMany(splitInput(b.text))) });
+    }
+    if (req.method === 'DELETE' && p.startsWith('/api/channels/')) {
+      const ok = await removeChannel(decodeURIComponent(p.slice('/api/channels/'.length)));
+      return sendJson(res, 200, { ok });
+    }
+    if (req.method === 'POST' && p === '/api/import') {
+      const b = await body();
+      if (b.replace) { state.channels = []; state.results = {}; }
+      return sendJson(res, 200, { ok: true, ...(await addMany(parseImport(b.text))) });
+    }
+    if (req.method === 'GET' && p === '/api/export') {
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename="youtube-channels-${new Date().toISOString().slice(0, 10)}.txt"`,
+      });
+      return res.end(exportText());
+    }
+    if (req.method === 'POST' && p === '/api/interval') {
+      const b = await body();
+      return sendJson(res, 200, { ok: true, minutes: setPollMinutes(b.minutes) });
+    }
+    if (req.method === 'POST' && p === '/api/check') {
+      await checkAll();
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/test-telegram') {
+      if (!TG || !ENV.chatIds.length) return sendJson(res, 200, { ok: false, error: 'Не заданы TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID' });
+      const errors = [];
+      for (const chat_id of ENV.chatIds) {
+        try { await tg('sendMessage', { chat_id, text: '✅ YouTube Live Monitor: связь с ботом работает' }); }
+        catch (e) { errors.push(`${chat_id}: ${e.message}`); }
+      }
+      return sendJson(res, 200, errors.length ? { ok: false, error: errors.join('; ') } : { ok: true });
+    }
+    if (req.method === 'GET' && p === '/health') return sendJson(res, 200, { ok: true });
+
+    sendJson(res, 404, { ok: false, error: 'not found' });
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: e.message });
+  }
+});
+
+// ---------- Запуск ----------
+if (require.main === module) {
+  loadState();
+  server.listen(ENV.port, () => log(`Веб-интерфейс: http://0.0.0.0:${ENV.port}`));
+  if (!TG) log('TELEGRAM_BOT_TOKEN не задан — уведомления отключены');
+  else if (!ENV.chatIds.length) log('TELEGRAM_CHAT_ID не задан — напишите боту /start, он пришлёт ваш chat_id');
+  pollTelegram();
+  checkAll().finally(schedule);
+  const stop = async () => { await saveState(); process.exit(0); };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}
+
+module.exports = { handleUpdate, checkChannel, ENV, normalizeChannelInput, splitInput, parseChannelPage, parseImport, formatDuration, listText, state };
