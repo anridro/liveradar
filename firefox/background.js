@@ -1,0 +1,564 @@
+// Версия для Firefox: API браузера через browser.* (промисы).
+// platforms.js подключается раньше этого файла (manifest → background.scripts).
+const ext = globalThis.browser || globalThis.chrome;
+const Platforms = (typeof self !== 'undefined' && self.Platforms) || require('./platforms.js');
+
+// Все сайты, к которым нужен доступ (в Firefox пользователь подтверждает их отдельно).
+const HOST_ORIGINS = (ext.runtime.getManifest && ext.runtime.getManifest().host_permissions) || [];
+async function hasHostAccess() {
+  try { return await ext.permissions.contains({ origins: HOST_ORIGINS }); } catch { return true; }
+}
+
+const ALARM_NAME = 'yt-live-check';
+const FETCH_TIMEOUT_MS = 20000;
+const CHECK_CONCURRENCY = 3;
+const DEFAULT_ICON = 'icon128.png';
+
+// ---------- Хранилище ----------
+async function getState() {
+  const s = await ext.storage.local.get(['channels', 'lastResults', 'pollMinutes']);
+  return {
+    channels: s.channels || [],
+    lastResults: s.lastResults || {},
+    pollMinutes: s.pollMinutes || 5,
+  };
+}
+
+// Последовательная очередь для операций, меняющих список каналов / результаты,
+// чтобы параллельные add/remove/import/check не затирали друг друга.
+let mutex = Promise.resolve();
+function withLock(fn) {
+  const run = mutex.then(fn, fn);
+  mutex = run.catch(() => {});
+  return run;
+}
+
+async function rescheduleAlarm(minutes) {
+  await ext.alarms.clear(ALARM_NAME);
+  await ext.alarms.create(ALARM_NAME, {
+    periodInMinutes: Math.max(1, Number(minutes) || 5),
+  });
+}
+
+async function ensureAlarm() {
+  const a = await ext.alarms.get(ALARM_NAME);
+  if (!a) {
+    const { pollMinutes } = await getState();
+    await rescheduleAlarm(pollMinutes);
+  }
+}
+
+function fetchText(url) {
+  return fetch(url, {
+    credentials: 'include',
+    headers: { 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8' },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  }).then((res) => {
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.text();
+  });
+}
+
+// ---------- Нормализация ввода ----------
+const HANDLE_RE = /^[\p{L}\p{N}_.\-·]{1,100}$/u;
+const CHANNEL_ID_RE = /^UC[\w-]{22}$/;
+
+function entryForHandle(handle) {
+  const h = '@' + handle.replace(/^@/, '');
+  return { key: h, label: h, url: `https://www.youtube.com/${encodeURIComponent(h).replace(/^%40/, '@')}/streams` };
+}
+
+function entryForChannelId(id) {
+  return {
+    key: `channel/${id}`,
+    label: `channel/${id}`,
+    url: `https://www.youtube.com/channel/${id}/streams`,
+  };
+}
+
+function normalizeChannelInput(raw) {
+  const s = (raw || '').trim();
+  if (!s) return null;
+
+  const other = Platforms.parsePlatformInput(s);
+  if (other) return other;
+
+  if (CHANNEL_ID_RE.test(s)) return entryForChannelId(s);
+
+  if (/^https?:\/\//i.test(s) || /(^|\.)youtube\.com\//i.test(s)) {
+    try {
+      const u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s);
+      if (!/(^|\.)youtube\.com$/i.test(u.hostname)) return null;
+      const parts = u.pathname.split('/').filter(Boolean).map((p) => {
+        try { return decodeURIComponent(p); } catch { return p; }
+      });
+
+      const at = parts.find((p) => p.startsWith('@'));
+      if (at && HANDLE_RE.test(at.slice(1))) return entryForHandle(at);
+
+      const ci = parts.indexOf('channel');
+      if (ci !== -1 && CHANNEL_ID_RE.test(parts[ci + 1] || '')) {
+        return entryForChannelId(parts[ci + 1]);
+      }
+
+      if ((parts[0] === 'c' || parts[0] === 'user') && parts[1]) {
+        return { resolveUrl: `https://www.youtube.com/${parts[0]}/${encodeURIComponent(parts[1])}` };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  const nick = s.replace(/^@/, '');
+  if (HANDLE_RE.test(nick)) return entryForHandle(nick);
+  return null;
+}
+
+async function resolveLegacyUrl(url) {
+  const html = await fetchText(url);
+  const m =
+    html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]{22})"/) ||
+    html.match(/"externalId":"(UC[\w-]{22})"/) ||
+    html.match(/"channelId":"(UC[\w-]{22})"/);
+  if (!m) throw new Error('не удалось определить channel id');
+  return entryForChannelId(m[1]);
+}
+
+// Превращает строку ввода в запись канала (с разрешением /c/ и /user/).
+async function toEntry(raw) {
+  const norm = normalizeChannelInput(raw);
+  if (!norm) throw new Error('не распознан канал');
+  if (norm.key) return norm;
+  return resolveLegacyUrl(norm.resolveUrl);
+}
+
+// Разбор текста: по строке/пробелу/запятой, # — комментарий.
+function splitInput(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/#.*$/, '').trim())
+    .flatMap((l) => l.split(/[\s,;]+/))
+    .filter(Boolean);
+}
+
+async function addMany(rawItems) {
+  const result = { added: [], duplicates: [], invalid: [] };
+  const entries = [];
+  for (const raw of rawItems) {
+    try {
+      entries.push({ raw, entry: await toEntry(raw) });
+    } catch (e) {
+      result.invalid.push({ raw, error: e.message });
+    }
+  }
+
+  await withLock(async () => {
+    const { channels } = await getState();
+    const keys = new Set(channels.map((c) => c.key.toLowerCase()));
+    for (const { raw, entry } of entries) {
+      const k = entry.key.toLowerCase();
+      if (keys.has(k)) { result.duplicates.push(raw); continue; }
+      keys.add(k);
+      channels.push({ key: entry.key, label: entry.label, url: entry.url, platform: entry.platform || 'youtube' });
+      result.added.push(entry.label);
+    }
+    await ext.storage.local.set({ channels });
+  });
+
+  if (result.added.length) checkAll();
+  return result;
+}
+
+// ---------- Парсинг страницы ----------
+function extractJsonVar(html, marker) {
+  const start = html.indexOf(marker);
+  if (start === -1) return null;
+  const jsonStart = html.indexOf('{', start + marker.length);
+  if (jsonStart === -1) return null;
+  let depth = 0, inStr = false, esc = false, end = -1;
+  for (let i = jsonStart; i < html.length; i++) {
+    const ch = html[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+    } else {
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) { end = i + 1; break; }
+      }
+    }
+  }
+  if (end === -1) return null;
+  try { return JSON.parse(html.slice(jsonStart, end)); } catch { return null; }
+}
+
+function extractInitialData(html) {
+  return extractJsonVar(html, 'var ytInitialData =') ||
+         extractJsonVar(html, 'window["ytInitialData"] =');
+}
+
+// Собирает все объекты с заданным ключом (обход в глубину).
+function collectAll(obj, key, out = []) {
+  if (!obj || typeof obj !== 'object') return out;
+  if (Array.isArray(obj)) {
+    for (const v of obj) collectAll(v, key, out);
+    return out;
+  }
+  if (obj[key]) out.push(obj[key]);
+  for (const k in obj) collectAll(obj[k], key, out);
+  return out;
+}
+
+function lockupBadges(lockup) {
+  const res = [];
+  const ov = lockup?.contentImage?.thumbnailViewModel?.overlays || [];
+  for (const o of ov) {
+    const badges = o?.thumbnailBottomOverlayViewModel?.badges ||
+                   o?.thumbnailOverlayBadgeViewModel?.thumbnailBadges || [];
+    for (const b of badges) if (b.thumbnailBadgeViewModel) res.push(b.thumbnailBadgeViewModel);
+  }
+  return res;
+}
+
+function isLiveBadge(b) {
+  return b.badgeStyle === 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' ||
+         /В ЭФИРЕ|^LIVE$|EN VIVO|DIREKT/i.test(b.text || '');
+}
+
+const VIEWERS_HINT = /зрител|смотр|watching|viewers/i;
+const NUMBER_RE = /\d[\d\s.,  ]*(?:\s*(?:тыс\.?|млн|млрд|K|M|B))?/i;
+
+function extractViewers(rows) {
+  for (const row of rows || []) {
+    for (const part of row.metadataParts || []) {
+      const t = part?.text?.content || '';
+      if (VIEWERS_HINT.test(t)) {
+        const m = t.match(NUMBER_RE);
+        if (m) return m[0].replace(/[  ]/g, ' ').trim();
+      }
+    }
+  }
+  return null;
+}
+
+// Аватарка и handle канала из pageHeaderViewModel.
+function extractChannelHeader(data) {
+  const header = collectAll(data, 'pageHeaderViewModel')[0] || null;
+  let avatar = null, handle = null, title = null;
+
+  if (header) {
+    const sources = header?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources || [];
+    const best = sources.slice().sort((a, b) => (b.width || 0) - (a.width || 0))[0];
+    if (best?.url) avatar = best.url.startsWith('//') ? 'https:' + best.url : best.url;
+
+    const rows = header?.metadata?.contentMetadataViewModel?.metadataRows || [];
+    for (const row of rows) {
+      for (const part of row.metadataParts || []) {
+        const t = part?.text?.content || '';
+        if (t.startsWith('@') && !handle) handle = t;
+      }
+    }
+    title = header?.title?.dynamicTextViewModel?.text?.content || null;
+  }
+  return { avatar, handle, title };
+}
+
+function parseChannelPage(html) {
+  const data = extractInitialData(html);
+  if (!data) throw new Error('нет ytInitialData');
+
+  const { avatar, handle, title: channelTitle } = extractChannelHeader(data);
+  const base = { live: false, avatar, handle, channelTitle };
+
+  // Новый формат: ищем среди ВСЕХ карточек ту, что в эфире
+  // (первой может стоять запланированная трансляция).
+  for (const lockup of collectAll(data, 'lockupViewModel')) {
+    if (!lockupBadges(lockup).some(isLiveBadge)) continue;
+    const meta = lockup?.metadata?.lockupMetadataViewModel;
+    return {
+      ...base,
+      live: true,
+      videoId: lockup.contentId || null,
+      title: meta?.title?.content || '',
+      viewers: extractViewers(meta?.metadata?.contentMetadataViewModel?.metadataRows),
+    };
+  }
+
+  // Старый формат (videoRenderer) — YouTube иногда отдаёт его.
+  for (const v of collectAll(data, 'videoRenderer')) {
+    const live =
+      (v.thumbnailOverlays || []).some((o) => o.thumbnailOverlayTimeStatusRenderer?.style === 'LIVE') ||
+      (v.badges || []).some((b) => b.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW');
+    if (!live) continue;
+    const vc = v.viewCountText?.runs?.map((r) => r.text).join('') || v.viewCountText?.simpleText || '';
+    const m = vc.match(NUMBER_RE);
+    return {
+      ...base,
+      live: true,
+      videoId: v.videoId || null,
+      title: v.title?.runs?.map((r) => r.text).join('') || v.title?.simpleText || '',
+      viewers: m ? m[0].trim() : null,
+    };
+  }
+
+  return base;
+}
+
+// Время начала эфира берём со страницы просмотра.
+async function fetchStreamStart(videoId) {
+  const html = await fetchText(`https://www.youtube.com/watch?v=${videoId}`);
+  const m = html.match(/"liveBroadcastDetails":\{[^}]*?"startTimestamp":"([^"]+)"/) ||
+            html.match(/"startTimestamp":"([^"]+)"/);
+  const t = m ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+// Аватар для уведомления: удалённые URL в ext.notifications не принимаются,
+// поэтому конвертируем в data:URL.
+async function iconForNotification(url) {
+  if (!url) return DEFAULT_ICON;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return DEFAULT_ICON;
+    const blob = await res.blob();
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    }
+    return `data:${blob.type || 'image/jpeg'};base64,${btoa(bin)}`;
+  } catch {
+    return DEFAULT_ICON;
+  }
+}
+
+async function notifyLive(ch, r) {
+  const iconUrl = await iconForNotification(r.avatar);
+  const opts = {
+    type: 'basic',
+    iconUrl,
+    title: `🔴 ${r.handle || r.channelTitle || ch.label} в эфире · ${Platforms.PLATFORM_NAMES[Platforms.platformOf(ch)]}`,
+    message: (r.title || 'Прямой эфир') +
+      (r.category ? ` · ${r.category}` : '') +
+      (r.viewers ? ` — ${r.viewers} зрителей` : ''),
+    priority: 2,
+  };
+  const id = `live|${encodeURIComponent(r.url || '')}|${Date.now()}`;
+  try {
+    await ext.notifications.create(id, opts);
+  } catch {
+    // Если не подошла иконка — пробуем со стандартной.
+    try { await ext.notifications.create(id, { ...opts, iconUrl: DEFAULT_ICON }); } catch {}
+  }
+}
+
+// ---------- Проверка ----------
+async function checkChannel(ch, prev) {
+  try {
+    const platform = Platforms.platformOf(ch);
+    let r;
+    if (platform === 'youtube') {
+      const parsed = parseChannelPage(await fetchText(ch.url));
+      r = {
+        ...parsed,
+        platform,
+        url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null,
+      };
+    } else {
+      r = await Platforms.checkPlatform(ch, {
+        fetch: (u, o) => fetch(u, o),
+        credentials: 'include',
+        timeoutMs: FETCH_TIMEOUT_MS,
+      });
+      if (!r.live) r.url = null;
+    }
+    r.notifiedVideoId = prev.notifiedVideoId || null;
+    r.checkedAt = Date.now();
+
+    if (r.live && r.videoId) {
+      if (platform !== 'youtube') {
+        // У Twitch и Kick время начала приходит сразу.
+      } else if (prev.videoId === r.videoId && prev.startedAt) {
+        r.startedAt = prev.startedAt;
+      } else {
+        try { r.startedAt = await fetchStreamStart(r.videoId); } catch { r.startedAt = null; }
+      }
+      // Уведомляем один раз на каждую трансляцию (ошибки проверки не вызывают повтор).
+      if (r.notifiedVideoId !== r.videoId) {
+        r.notifiedVideoId = r.videoId;
+        await notifyLive(ch, r);
+      }
+    }
+    return r;
+  } catch (e) {
+    const msg = e?.name === 'TimeoutError' ? 'таймаут' : (e?.message || String(e));
+    return {
+      platform: prev.platform || Platforms.platformOf(ch),
+      avatar: prev.avatar || null,
+      handle: prev.handle || null,
+      channelTitle: prev.channelTitle || null,
+      notifiedVideoId: prev.notifiedVideoId || null,
+      live: false,
+      error: msg,
+      checkedAt: Date.now(),
+    };
+  }
+}
+
+async function doCheckAll() {
+  const { channels, lastResults } = await getState();
+  const fresh = {};
+  let i = 0;
+  const worker = async () => {
+    while (i < channels.length) {
+      const ch = channels[i++];
+      fresh[ch.key] = await checkChannel(ch, lastResults[ch.key] || {});
+    }
+  };
+  await Promise.all(Array.from({ length: CHECK_CONCURRENCY }, worker));
+
+  // Сохраняем только для каналов, которые всё ещё в списке (их могли удалить во время проверки).
+  await withLock(async () => {
+    const cur = await getState();
+    const next = {};
+    for (const ch of cur.channels) {
+      next[ch.key] = fresh[ch.key] || cur.lastResults[ch.key] || undefined;
+      if (!next[ch.key]) delete next[ch.key];
+    }
+    await ext.storage.local.set({ lastResults: next });
+    await updateBadge(cur.channels, next);
+  });
+}
+
+async function updateBadge(channels, results) {
+  const n = channels.filter((c) => results[c.key]?.live).length;
+  await ext.action.setBadgeBackgroundColor({ color: '#CC0000' });
+  await ext.action.setBadgeText({ text: n ? (n > 1 ? String(n) : 'LIVE') : '' });
+}
+
+// Не даём проверкам идти параллельно; если запрошена ещё одна во время текущей —
+// выполним её сразу после.
+let checkPromise = null;
+let rerun = false;
+function checkAll() {
+  if (checkPromise) { rerun = true; return checkPromise; }
+  checkPromise = (async () => {
+    try {
+      do { rerun = false; await doCheckAll(); } while (rerun);
+    } finally {
+      checkPromise = null;
+    }
+  })();
+  return checkPromise;
+}
+
+// ---------- Жизненный цикл ----------
+ext.runtime.onInstalled.addListener(async () => {
+  const { pollMinutes } = await getState();
+  await rescheduleAlarm(pollMinutes);
+  // Без доступа к сайтам проверки не работают — сразу открываем настройки с кнопкой «Разрешить».
+  if (!(await hasHostAccess())) ext.runtime.openOptionsPage();
+  else checkAll();
+});
+
+// Разрешение выдали в настройках или в about:addons — сразу проверяем.
+if (ext.permissions && ext.permissions.onAdded) {
+  ext.permissions.onAdded.addListener(() => checkAll());
+}
+
+ext.runtime.onStartup.addListener(async () => {
+  await ensureAlarm();
+  checkAll();
+});
+
+ext.alarms.onAlarm.addListener((a) => {
+  if (a.name === ALARM_NAME) checkAll();
+});
+
+ext.notifications.onClicked.addListener((id) => {
+  const [, enc] = id.split('|');
+  const url = enc ? decodeURIComponent(enc) : '';
+  if (/^https:\/\//.test(url)) ext.tabs.create({ url });
+  ext.notifications.clear(id);
+});
+
+// ---------- Сообщения ----------
+const handlers = {
+  async addChannel(msg) {
+    const r = await addMany([msg.raw]);
+    if (r.added.length) return { ok: true, entry: { label: r.added[0] } };
+    if (r.duplicates.length) return { ok: false, error: 'Уже добавлен' };
+    return { ok: false, error: r.invalid[0]?.error || 'Не распознан канал' };
+  },
+
+  async addChannels(msg) {
+    const items = splitInput(msg.text);
+    if (!items.length) return { ok: false, error: 'Нет ссылок' };
+    return { ok: true, ...(await addMany(items)) };
+  },
+
+  async importChannels(msg) {
+    if (msg.replace) {
+      await withLock(() => ext.storage.local.set({ channels: [], lastResults: {} }));
+    }
+    const items = Array.isArray(msg.items) ? msg.items : splitInput(msg.text);
+    const r = await addMany(items);
+    if (!r.added.length) {
+      const { channels, lastResults } = await getState();
+      await updateBadge(channels, lastResults);
+    }
+    return { ok: true, ...r };
+  },
+
+  async exportChannels() {
+    const { channels } = await getState();
+    return { ok: true, urls: channels.map((c) => c.url.replace(/\/streams$/, '')) };
+  },
+
+  async removeChannel(msg) {
+    await withLock(async () => {
+      const { channels, lastResults } = await getState();
+      const filtered = channels.filter((c) => c.key !== msg.key);
+      delete lastResults[msg.key];
+      await ext.storage.local.set({ channels: filtered, lastResults });
+      await updateBadge(filtered, lastResults);
+    });
+    return { ok: true };
+  },
+
+  async setPollMinutes(msg) {
+    const m = Math.max(1, Math.min(60, Math.round(Number(msg.minutes)) || 5));
+    await ext.storage.local.set({ pollMinutes: m });
+    await rescheduleAlarm(m);
+    return { ok: true, minutes: m };
+  },
+
+  getState,
+
+  async hostAccess() {
+    return { ok: true, granted: await hasHostAccess() };
+  },
+
+  async checkNow() {
+    await checkAll();
+    return getState();
+  },
+};
+
+ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  const h = handlers[msg?.type];
+  if (!h) { sendResponse({ ok: false, error: 'unknown message' }); return false; }
+  Promise.resolve()
+    .then(() => h(msg))
+    .then(sendResponse, (e) => sendResponse({ ok: false, error: e?.message || String(e) }));
+  return true;
+});
+
+// Экспорт для тестов в Node
+if (typeof module !== 'undefined') {
+  module.exports = { normalizeChannelInput, splitInput, parseChannelPage, extractViewers, checkChannel };
+}

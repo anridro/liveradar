@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>YouTube Live Monitor</title>
+  <title>Live Monitor</title>
   <style>
     :root { color-scheme: light dark; --bg:#fff; --fg:#222; --muted:#888; --line:#eee; --live:#fff2f2; --accent:#cc0000; }
     @media (prefers-color-scheme: dark) { :root { --bg:#161616; --fg:#e8e8e8; --muted:#999; --line:#2a2a2a; --live:#3a1a1a; } }
@@ -28,6 +28,9 @@
     .meta a { color: #3a8ee6; text-decoration: none; }
     .liveinfo { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 3px; }
     .viewers { color: var(--accent); font-weight: 600; }
+    .pf { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 5px; border-radius: 3px; margin-right: 6px; vertical-align: 2px; color: #fff; }
+    .pf-youtube { background: #cc0000; } .pf-twitch { background: #9146ff; } .pf-kick { background: #53fc18; color: #000; }
+    .category { color: var(--muted); }
     .uptime { font-variant-numeric: tabular-nums; }
     .err { color: #d33; } .off { color: var(--muted); }
     .del { border: none; color: var(--accent); font-size: 16px; align-self: center; padding: 4px 8px; }
@@ -36,7 +39,7 @@
   </style>
 </head>
 <body>
-  <h1>🔴 YouTube Live Monitor</h1>
+  <h1>🔴 Live Monitor <span class="muted" style="font-size:14px;font-weight:normal">YouTube · Twitch · Kick</span></h1>
   <div class="muted" id="summary"></div>
 
   <h2>Каналы <span id="count" class="muted"></span></h2>
@@ -48,8 +51,8 @@
   <ul id="list"></ul>
 
   <h2>Добавить каналы</h2>
-  <div class="muted">По одной ссылке или @нику в строке (можно через пробел/запятую). Всё после # — комментарий.</div>
-  <textarea id="batch" placeholder="https://www.youtube.com/@nick1&#10;@nick2&#10;UCxxxxxxxxxxxxxxxxxxxxxx"></textarea>
+  <div class="muted">По одной ссылке в строке (можно через пробел/запятую). YouTube: @ник или ссылка; Twitch: twitch.tv/ник или twitch:ник; Kick: kick.com/ник или kick:ник. Всё после # — комментарий.</div>
+  <textarea id="batch" placeholder="https://www.youtube.com/@nick1&#10;@nick2&#10;https://www.twitch.tv/nick3&#10;twitch:nick4&#10;https://kick.com/nick5&#10;kick:nick6"></textarea>
   <div class="row">
     <button id="add" class="primary">Добавить</button>
     <button id="loadTxt">Загрузить из .txt…</button>
@@ -142,6 +145,8 @@ function render() {
 
     const body = el('div', 'body');
     const nick = el('div', 'nick');
+    const pf = ch.platform || (/^twitch:/.test(ch.key) ? 'twitch' : /^kick:/.test(ch.key) ? 'kick' : 'youtube');
+    nick.appendChild(el('span', 'pf pf-' + pf, { youtube: 'YT', twitch: 'Twitch', kick: 'Kick' }[pf]));
     const na = el('a', null, r.handle || r.channelTitle || ch.label);
     na.href = ch.url; na.target = '_blank'; na.rel = 'noopener';
     nick.appendChild(na); body.appendChild(nick);
@@ -153,6 +158,7 @@ function render() {
       meta.appendChild(a);
       const info = el('div', 'liveinfo');
       if (r.viewers) info.appendChild(el('span', 'viewers', `Зрителей: ${r.viewers}`));
+      if (r.category) info.appendChild(el('span', 'category', r.category));
       if (r.startedAt) {
         const t = el('span', 'uptime'); t.dataset.started = r.startedAt; t.title = `Начало: ${fmtTime(r.startedAt)}`;
         info.appendChild(t);

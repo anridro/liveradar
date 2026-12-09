@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Live Monitor — настройки</title>
+  <link rel="icon" href="icon32.png">
+  <style>
+    body { font: 14px system-ui, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; color: #222; }
+    h1 { font-size: 20px; margin-top: 0; display: flex; align-items: center; gap: 10px; }
+    h1 img { width: 32px; height: 32px; }
+    h2 { font-size: 15px; margin-top: 28px; border-bottom: 1px solid #eee; padding-bottom: 6px; }
+    .row { display: flex; gap: 8px; margin: 10px 0; align-items: center; flex-wrap: wrap; }
+    input[type=text] { flex: 1; min-width: 240px; padding: 8px; }
+    input[type=number] { width: 80px; padding: 8px; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 110px; padding: 8px; font: 13px ui-monospace, monospace; }
+    button { padding: 8px 14px; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    .primary { background: #cc0000; color: #fff; border: none; border-radius: 4px; }
+    .muted { color: #888; font-size: 12px; white-space: pre-line; }
+    ul { list-style: none; padding: 0; }
+    li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 8px; border-bottom: 1px solid #eee; }
+    li.live { background: #fff2f2; }
+    .avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: #eee; }
+    .body { flex: 1; min-width: 0; }
+    .nick { font-weight: 600; word-break: break-all; }
+    .meta { font-size: 13px; color: #555; margin-top: 3px; word-break: break-word; }
+    .meta a { color: #06c; text-decoration: none; }
+    .liveinfo { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 3px; }
+    .pf { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 5px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; color: #fff; }
+    .pf-youtube { background: #cc0000; } .pf-twitch { background: #9146ff; } .pf-kick { background: #53fc18; color: #000; }
+    .category { color: #666; }
+    .viewers { color: #c00; font-weight: 600; }
+    .uptime { color: #333; font-variant-numeric: tabular-nums; }
+    .err { color: #a00; }
+    .off { color: #888; }
+    .del { background: none; border: none; color: #c00; font-size: 16px; cursor: pointer; align-self: center; }
+    label.inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+    #count { color: #888; font-weight: normal; }
+    .perm { background: #fff4d6; border: 1px solid #f0c040; border-radius: 6px; padding: 12px 14px; margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <h1><img src="icon128.png" alt="">Live Monitor: YouTube · Twitch · Kick</h1>
+
+  <div id="perm" class="perm" hidden>
+    <b>Нужно разрешить доступ к сайтам.</b><br>
+    Firefox не даёт расширению заходить на YouTube, Twitch и Kick, пока вы не разрешите.
+    Без этого проверки не работают.
+    <div class="row"><button id="grantPerm" class="primary">Разрешить доступ к сайтам</button></div>
+    <div class="muted" id="permStatus"></div>
+  </div>
+
+  <h2>Добавить канал</h2>
+  <div class="row">
+    <input id="input" type="text" placeholder="YouTube: @nick или ссылка · twitch.tv/ник · kick.com/ник" />
+    <button id="add" class="primary">Добавить</button>
+  </div>
+  <div class="muted" id="addStatus"></div>
+
+  <h2>Пакетное добавление</h2>
+  <div class="muted">По одной ссылке в строке (можно через пробел/запятую). YouTube: @ник или ссылка; Twitch: twitch.tv/ник или twitch:ник; Kick: kick.com/ник или kick:ник. Всё после # — комментарий.</div>
+  <textarea id="batch" placeholder="https://www.youtube.com/@nick1&#10;@nick2&#10;https://www.twitch.tv/nick3&#10;twitch:nick4&#10;https://kick.com/nick5&#10;kick:nick6"></textarea>
+  <div class="row">
+    <button id="addBatch" class="primary">Добавить все</button>
+    <button id="loadTxt">Загрузить из .txt…</button>
+    <input id="txtFile" type="file" accept=".txt,text/plain" hidden />
+  </div>
+  <div class="muted" id="batchStatus"></div>
+
+  <h2>Импорт / экспорт</h2>
+  <div class="row">
+    <button id="export">Экспорт в .txt</button>
+    <button id="import">Импорт из файла…</button>
+    <input id="importFile" type="file" accept=".txt,.json,text/plain,application/json" hidden />
+    <label class="inline"><input id="importReplace" type="checkbox"> заменить текущий список</label>
+  </div>
+  <div class="muted" id="ioStatus"></div>
+
+  <h2>Отслеживаемые каналы <span id="count"></span></h2>
+  <ul id="list"></ul>
+
+  <h2>Интервал проверки</h2>
+  <div class="row">
+    <input id="interval" type="number" min="1" max="60" step="1" />
+    <span>минут</span>
+    <button id="saveInterval" class="primary">Сохранить</button>
+    <button id="checkNow">Проверить сейчас</button>
+  </div>
+  <div class="muted" id="intervalStatus"></div>
+
+  <script src="ui.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

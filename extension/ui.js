@@ -13,6 +13,14 @@ function send(msg) {
   });
 }
 
+const PLATFORM_SHORT = { youtube: 'YT', twitch: 'Twitch', kick: 'Kick' };
+function platformOf(ch) {
+  if (ch.platform) return ch.platform;
+  if (/^twitch:/.test(ch.key)) return 'twitch';
+  if (/^kick:/.test(ch.key)) return 'kick';
+  return 'youtube';
+}
+
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -59,7 +67,10 @@ function renderChannelItem(ch, r, opts = {}) {
   li.appendChild(img);
 
   const body = el('div', 'body');
-  const nick = el('div', 'nick', r.handle || r.channelTitle || ch.label);
+  const nick = el('div', 'nick');
+  const pf = platformOf(ch);
+  nick.appendChild(el('span', `pf pf-${pf}`, PLATFORM_SHORT[pf]));
+  nick.appendChild(document.createTextNode(r.handle || r.channelTitle || ch.label));
   nick.title = ch.url.replace(/\/streams$/, '');
   body.appendChild(nick);
 
@@ -76,6 +87,7 @@ function renderChannelItem(ch, r, opts = {}) {
 
     const info = el('div', 'liveinfo');
     if (r.viewers) info.appendChild(el('span', 'viewers', `Зрителей: ${r.viewers}`));
+    if (r.category) info.appendChild(el('span', 'category', r.category));
     if (r.startedAt) {
       const t = el('span', 'uptime');
       t.dataset.started = r.startedAt;

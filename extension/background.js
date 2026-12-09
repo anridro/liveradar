@@ -1,3 +1,7 @@
+// Twitch и Kick (общий модуль с серверной версией).
+if (typeof importScripts === 'function') importScripts('platforms.js');
+const Platforms = (typeof self !== 'undefined' && self.Platforms) || require('./platforms.js');
+
 const ALARM_NAME = 'yt-live-check';
 const FETCH_TIMEOUT_MS = 20000;
 const CHECK_CONCURRENCY = 3;
@@ -68,6 +72,9 @@ function entryForChannelId(id) {
 function normalizeChannelInput(raw) {
   const s = (raw || '').trim();
   if (!s) return null;
+
+  const other = Platforms.parsePlatformInput(s);
+  if (other) return other;
 
   if (CHANNEL_ID_RE.test(s)) return entryForChannelId(s);
 
@@ -146,7 +153,7 @@ async function addMany(rawItems) {
       const k = entry.key.toLowerCase();
       if (keys.has(k)) { result.duplicates.push(raw); continue; }
       keys.add(k);
-      channels.push({ key: entry.key, label: entry.label, url: entry.url });
+      channels.push({ key: entry.key, label: entry.label, url: entry.url, platform: entry.platform || 'youtube' });
       result.added.push(entry.label);
     }
     await chrome.storage.local.set({ channels });
@@ -327,11 +334,13 @@ async function notifyLive(ch, r) {
   const opts = {
     type: 'basic',
     iconUrl,
-    title: `🔴 ${r.handle || r.channelTitle || ch.label} в эфире`,
-    message: (r.title || 'Прямой эфир') + (r.viewers ? ` — ${r.viewers} зрителей` : ''),
+    title: `🔴 ${r.handle || r.channelTitle || ch.label} в эфире · ${Platforms.PLATFORM_NAMES[Platforms.platformOf(ch)]}`,
+    message: (r.title || 'Прямой эфир') +
+      (r.category ? ` · ${r.category}` : '') +
+      (r.viewers ? ` — ${r.viewers} зрителей` : ''),
     priority: 2,
   };
-  const id = `live|${r.videoId || ''}|${Date.now()}`;
+  const id = `live|${encodeURIComponent(r.url || '')}|${Date.now()}`;
   try {
     await chrome.notifications.create(id, opts);
   } catch {
@@ -343,16 +352,30 @@ async function notifyLive(ch, r) {
 // ---------- Проверка ----------
 async function checkChannel(ch, prev) {
   try {
-    const parsed = parseChannelPage(await fetchText(ch.url));
-    const r = {
-      ...parsed,
-      url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null,
-      notifiedVideoId: prev.notifiedVideoId || null,
-      checkedAt: Date.now(),
-    };
+    const platform = Platforms.platformOf(ch);
+    let r;
+    if (platform === 'youtube') {
+      const parsed = parseChannelPage(await fetchText(ch.url));
+      r = {
+        ...parsed,
+        platform,
+        url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null,
+      };
+    } else {
+      r = await Platforms.checkPlatform(ch, {
+        fetch: (u, o) => fetch(u, o),
+        credentials: 'include',
+        timeoutMs: FETCH_TIMEOUT_MS,
+      });
+      if (!r.live) r.url = null;
+    }
+    r.notifiedVideoId = prev.notifiedVideoId || null;
+    r.checkedAt = Date.now();
 
     if (r.live && r.videoId) {
-      if (prev.videoId === r.videoId && prev.startedAt) {
+      if (platform !== 'youtube') {
+        // У Twitch и Kick время начала приходит сразу.
+      } else if (prev.videoId === r.videoId && prev.startedAt) {
         r.startedAt = prev.startedAt;
       } else {
         try { r.startedAt = await fetchStreamStart(r.videoId); } catch { r.startedAt = null; }
@@ -367,6 +390,7 @@ async function checkChannel(ch, prev) {
   } catch (e) {
     const msg = e?.name === 'TimeoutError' ? 'таймаут' : (e?.message || String(e));
     return {
+      platform: prev.platform || Platforms.platformOf(ch),
       avatar: prev.avatar || null,
       handle: prev.handle || null,
       channelTitle: prev.channelTitle || null,
@@ -442,8 +466,9 @@ chrome.alarms.onAlarm.addListener((a) => {
 });
 
 chrome.notifications.onClicked.addListener((id) => {
-  const [, videoId] = id.split('|');
-  if (videoId) chrome.tabs.create({ url: `https://www.youtube.com/watch?v=${videoId}` });
+  const [, enc] = id.split('|');
+  const url = enc ? decodeURIComponent(enc) : '';
+  if (/^https:\/\//.test(url)) chrome.tabs.create({ url });
   chrome.notifications.clear(id);
 });
 
@@ -517,5 +542,5 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // Экспорт для тестов в Node
 if (typeof module !== 'undefined') {
-  module.exports = { normalizeChannelInput, splitInput, parseChannelPage, extractViewers };
+  module.exports = { normalizeChannelInput, splitInput, parseChannelPage, extractViewers, checkChannel };
 }

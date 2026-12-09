@@ -6,6 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const Platforms = require('./platforms.js');
 
 // ---------- Настройки из окружения ----------
 const ENV = {
@@ -17,6 +18,8 @@ const ENV = {
   tz: process.env.TZ || 'Asia/Tashkent',
   notifyEnd: !/^(0|false|no)$/i.test(process.env.NOTIFY_END || 'true'),
   defaultPoll: Number(process.env.POLL_MINUTES) || 5,
+  kickClientId: (process.env.KICK_CLIENT_ID || '').trim(),
+  kickClientSecret: (process.env.KICK_CLIENT_SECRET || '').trim(),
 };
 
 const STATE_FILE = path.join(ENV.dataDir, 'state.json');
@@ -79,6 +82,8 @@ function entryForChannelId(id) {
 function normalizeChannelInput(raw) {
   const s = (raw || '').trim();
   if (!s) return null;
+  const other = Platforms.parsePlatformInput(s);
+  if (other) return other;
   if (CHANNEL_ID_RE.test(s)) return entryForChannelId(s);
 
   if (/^https?:\/\//i.test(s) || /(^|\.)youtube\.com\//i.test(s)) {
@@ -137,7 +142,7 @@ async function addMany(rawItems) {
     const k = entry.key.toLowerCase();
     if (keys.has(k)) { result.duplicates.push(raw); continue; }
     keys.add(k);
-    state.channels.push({ key: entry.key, label: entry.label, url: entry.url });
+    state.channels.push({ key: entry.key, label: entry.label, url: entry.url, platform: entry.platform || 'youtube' });
     result.added.push(entry.label);
   }
   await saveState();
@@ -279,6 +284,9 @@ const timeFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: ENV.tz, hour: '2-di
 const formatTime = (ts) => timeFmt.format(new Date(ts));
 const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const nameOf = (ch, r = {}) => r.handle || r.channelTitle || ch.label;
+const pfName = (ch) => Platforms.PLATFORM_NAMES[Platforms.platformOf(ch)];
+const PF_ICON = { youtube: '🟥', twitch: '🟪', kick: '🟩' };
+const pfIcon = (ch) => PF_ICON[Platforms.platformOf(ch)];
 
 // ---------- Telegram ----------
 const TG = ENV.token ? `https://api.telegram.org/bot${ENV.token}` : null;
@@ -304,8 +312,9 @@ async function broadcast(fn) {
 }
 
 function liveCaption(ch, r) {
-  const lines = [`🔴 <b>${esc(nameOf(ch, r))}</b> в эфире`, '', esc(r.title || 'Прямой эфир')];
+  const lines = [`🔴 <b>${esc(nameOf(ch, r))}</b> в эфире · ${pfName(ch)}`, '', esc(r.title || 'Прямой эфир')];
   const extra = [];
+  if (r.category) extra.push(`🎮 ${esc(r.category)}`);
   if (r.startedAt) extra.push(`⏱ начало в ${formatTime(r.startedAt)} (${formatDuration(Date.now() - r.startedAt)} назад)`);
   if (r.viewers) extra.push(`👁 ${esc(r.viewers)} зрителей`);
   if (extra.length) lines.push('', ...extra);
@@ -319,7 +328,9 @@ async function notifyLive(ch, r) {
     try {
       await tg('sendPhoto', {
         chat_id, caption, parse_mode: 'HTML', reply_markup,
-        photo: `https://i.ytimg.com/vi/${r.videoId}/hqdefault_live.jpg?t=${Date.now()}`,
+        photo: r.thumbnail
+          ? r.thumbnail + (r.thumbnail.includes('?') ? '&' : '?') + `t=${Date.now()}`
+          : `https://i.ytimg.com/vi/${r.videoId}/hqdefault_live.jpg?t=${Date.now()}`,
       });
     } catch {
       await tg('sendMessage', { chat_id, text: caption, parse_mode: 'HTML', reply_markup });
@@ -329,22 +340,55 @@ async function notifyLive(ch, r) {
 
 async function notifyEnd(ch, prev) {
   const dur = prev.startedAt ? ` — длился ${formatDuration(Date.now() - prev.startedAt)}` : '';
-  const text = `⚫ <b>${esc(nameOf(ch, prev))}</b> завершил эфир${dur}`;
+  const text = `⚫ <b>${esc(nameOf(ch, prev))}</b> (${pfName(ch)}) завершил эфир${dur}`;
   await broadcast((chat_id) => tg('sendMessage', { chat_id, text, parse_mode: 'HTML', disable_notification: true }));
+}
+
+// ---------- Kick: токен официального API ----------
+let kickToken = null;
+async function getKickToken() {
+  if (kickToken && kickToken.expiresAt > Date.now() + 60000) return kickToken.value;
+  const res = await fetch('https://id.kick.com/oauth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: ENV.kickClientId,
+      client_secret: ENV.kickClientSecret,
+    }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.access_token) {
+    throw new Error('Kick: не удалось получить токен (' + (j.error_description || j.error || 'HTTP ' + res.status) + ')');
+  }
+  kickToken = { value: j.access_token, expiresAt: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  return kickToken.value;
 }
 
 // ---------- Проверка ----------
 async function checkChannel(ch, prev) {
   try {
-    const parsed = parseChannelPage(await fetchText(ch.url + '/streams'));
-    const r = {
-      ...parsed,
-      url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null,
-      notifiedVideoId: prev.notifiedVideoId || null,
-      checkedAt: Date.now(),
-    };
+    const platform = Platforms.platformOf(ch);
+    let r;
+    if (platform === 'youtube') {
+      const parsed = parseChannelPage(await fetchText(ch.url + '/streams'));
+      r = { ...parsed, platform, url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null };
+    } else {
+      r = await Platforms.checkPlatform(ch, {
+        fetch,
+        timeoutMs: FETCH_TIMEOUT_MS,
+        getKickToken: ENV.kickClientId && ENV.kickClientSecret ? getKickToken : null,
+        prevAvatar: prev.avatar,
+        prevHandle: prev.handle,
+      });
+      if (!r.live) r.url = null;
+    }
+    r.notifiedVideoId = prev.notifiedVideoId || null;
+    r.checkedAt = Date.now();
     if (r.live && r.videoId) {
-      if (prev.videoId === r.videoId && prev.startedAt) r.startedAt = prev.startedAt;
+      if (platform !== 'youtube') { /* время начала уже есть */ }
+      else if (prev.videoId === r.videoId && prev.startedAt) r.startedAt = prev.startedAt;
       else { try { r.startedAt = await fetchStreamStart(r.videoId); } catch { r.startedAt = null; } }
       if (r.notifiedVideoId !== r.videoId) {
         r.notifiedVideoId = r.videoId;
@@ -357,8 +401,11 @@ async function checkChannel(ch, prev) {
     }
     return r;
   } catch (e) {
-    const msg = e?.name === 'TimeoutError' ? 'таймаут'
+    let msg = e?.name === 'TimeoutError' ? 'таймаут'
       : (e?.message || String(e)) + (e?.cause?.code ? ` (${e.cause.code})` : '');
+    if (/^Kick: доступ закрыт/.test(msg) && !ENV.kickClientId) {
+      msg += ' — задайте KICK_CLIENT_ID и KICK_CLIENT_SECRET (см. README)';
+    }
     // При ошибке сохраняем прежний статус эфира, чтобы не было ложных «завершил эфир».
     return { ...prev, error: msg, checkedAt: Date.now() };
   }
@@ -433,10 +480,11 @@ function summarize(r) {
 
 // ---------- Команды бота ----------
 const HELP = [
-  '<b>YouTube Live Monitor</b>',
+  '<b>Live Monitor</b> — YouTube 🟥 · Twitch 🟪 · Kick 🟩',
   '/live — кто сейчас в эфире',
   '/list — все каналы (с номерами)',
   '/add ссылки… — добавить (можно списком, по строке)',
+  '   YouTube: @ник или ссылка; Twitch: twitch.tv/ник; Kick: kick.com/ник',
   '/del N или @ник — удалить канал',
   '/check — проверить сейчас',
   '/interval N — интервал проверки, мин',
@@ -455,9 +503,10 @@ function listText(onlyLive) {
       st = `🔴 <a href="${esc(r.url)}">${esc(r.title || 'эфир')}</a>`;
       if (r.startedAt) st += ` · ⏱ ${formatDuration(now - r.startedAt)}`;
       if (r.viewers) st += ` · 👁 ${esc(r.viewers)}`;
+      if (r.category) st += ` · 🎮 ${esc(r.category)}`;
     } else if (r.error) st = `⚠️ ${esc(r.error)}`;
     else st = r.checkedAt ? '⚪ не в эфире' : '… ещё не проверялся';
-    rows.push(`${onlyLive ? '' : `${idx + 1}. `}<b>${esc(nameOf(ch, r))}</b>\n   ${st}`);
+    rows.push(`${onlyLive ? '' : `${idx + 1}. `}${pfIcon(ch)} <b>${esc(nameOf(ch, r))}</b>\n   ${st}`);
   });
   if (!state.channels.length) return 'Список каналов пуст. Добавьте: /add @nick';
   if (!rows.length) return onlyLive ? 'Сейчас никто не в эфире.' : 'Пусто.';
