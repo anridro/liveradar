@@ -1,5 +1,5 @@
 #!/bin/sh
-# Live Monitor — запуск на Linux, Raspberry Pi, роутере (Entware/OpenWrt), Android (Termux).
+# LiveRadar — запуск на Linux, Raspberry Pi, роутере (Entware/OpenWrt), Android (Termux).
 cd "$(dirname "$0")" || exit 1
 
 if ! command -v node >/dev/null 2>&1; then

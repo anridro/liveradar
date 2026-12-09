@@ -1,4 +1,4 @@
-# Live Monitor для роутера
+# LiveRadar для роутера
 
 Лёгкая версия монитора эфиров **YouTube, Twitch и Kick** специально для роутеров.
 Это один shell-скрипт: ему не нужен ни Node.js, ни Docker — только `curl` и `jq`.
@@ -83,7 +83,7 @@
 Подключитесь к роутеру по SSH и выполните одну команду:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anridro/youtube-live-monitor/main/router/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/anridro/liveradar/main/router/install.sh | sh
 ```
 
 Если на роутере ещё нет `curl`, сначала установите его: `opkg update && opkg install curl`
@@ -91,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/anridro/youtube-live-monitor/main/r
 
 Установщик:
 - поставит недостающие `curl` и `jq`;
-- скопирует скрипт в `/opt/live-monitor` (Entware) или `/root/live-monitor` (OpenWrt);
+- скопирует скрипт в `/opt/liveradar` (Entware) или `/root/liveradar` (OpenWrt);
 - спросит **токен бота** — вставьте его (в PuTTY — правой кнопкой мыши) и нажмите Enter;
 - настроит **автозапуск** при включении роутера и сразу запустит монитор.
 
@@ -99,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/anridro/youtube-live-monitor/main/r
 <summary>Установка без доступа роутера к GitHub (файлы вручную)</summary>
 
 1. Скачайте папку `router` из репозитория (Code → Download ZIP).
-2. Скопируйте файлы `live-monitor.sh`, `install.sh`, `config.example.env` на роутер, например
+2. Скопируйте файлы `liveradar.sh`, `install.sh`, `config.example.env` на роутер, например
    в `/opt/tmp/lm` — программой **WinSCP** (протокол SCP/SFTP, порт как у SSH).
 3. На роутере: `sh /opt/tmp/lm/install.sh`
 
@@ -110,14 +110,14 @@ curl -fsSL https://raw.githubusercontent.com/anridro/youtube-live-monitor/main/r
 1. Напишите боту `/start` — он ответит: «Этот чат не подключён. Ваш chat_id: **123456789**».
 2. Впишите номер в настройки:
    ```sh
-   vi /opt/live-monitor/config.env        # OpenWrt: /root/live-monitor/config.env
+   vi /opt/liveradar/config.env        # OpenWrt: /root/liveradar/config.env
    ```
    Строка: `TELEGRAM_CHAT_ID=123456789`. (В `vi`: `i` — режим правки, затем `Esc`, `:wq`, Enter — сохранить.
    Если привычнее — установите `nano`: `opkg install nano`.)
 3. Перезапустите:
    ```sh
-   /opt/etc/init.d/S99livemonitor restart   # Entware
-   /etc/init.d/livemonitor restart          # OpenWrt
+   /opt/etc/init.d/S99liveradar restart   # Entware
+   /etc/init.d/liveradar restart          # OpenWrt
    ```
 4. Напишите боту `/start` ещё раз — придёт список команд.
 
@@ -151,20 +151,20 @@ Twitch — `twitch.tv/ник` или `twitch:ник`; Kick — `kick.com/ник`
 
 ```sh
 # Entware (Keenetic, ASUS Merlin и др.)
-/opt/etc/init.d/S99livemonitor start|stop|restart|status
-tail -f /tmp/live-monitor.log                  # лог
+/opt/etc/init.d/S99liveradar start|stop|restart|status
+tail -f /tmp/liveradar.log                  # лог
 
 # OpenWrt
-/etc/init.d/livemonitor start|stop|restart
-logread -f | grep live-monitor                 # лог
+/etc/init.d/liveradar start|stop|restart
+logread -f | grep liveradar                 # лог
 
-# Команды скрипта (путь: /opt/live-monitor или /root/live-monitor)
-sh /opt/live-monitor/live-monitor.sh list            # список каналов
-sh /opt/live-monitor/live-monitor.sh check           # проверить сейчас и показать результат
-sh /opt/live-monitor/live-monitor.sh add @ник kick:ник
-sh /opt/live-monitor/live-monitor.sh del 3
-sh /opt/live-monitor/live-monitor.sh import /opt/tmp/channels.txt
-sh /opt/live-monitor/live-monitor.sh test            # тестовое сообщение в Telegram
+# Команды скрипта (путь: /opt/liveradar или /root/liveradar)
+sh /opt/liveradar/liveradar.sh list            # список каналов
+sh /opt/liveradar/liveradar.sh check           # проверить сейчас и показать результат
+sh /opt/liveradar/liveradar.sh add @ник kick:ник
+sh /opt/liveradar/liveradar.sh del 3
+sh /opt/liveradar/liveradar.sh import /opt/tmp/channels.txt
+sh /opt/liveradar/liveradar.sh test            # тестовое сообщение в Telegram
 ```
 
 ## Kick
@@ -177,7 +177,7 @@ Kick защищён Cloudflare. С роутера запросы через `cur
 ## Обновление
 
 ```sh
-UPDATE=1 sh -c "$(curl -fsSL https://raw.githubusercontent.com/anridro/youtube-live-monitor/main/router/install.sh)"
+UPDATE=1 sh -c "$(curl -fsSL https://raw.githubusercontent.com/anridro/liveradar/main/router/install.sh)"
 ```
 
 Настройки (`config.env`) и список каналов (`data/`) при обновлении сохраняются.
@@ -186,9 +186,9 @@ UPDATE=1 sh -c "$(curl -fsSL https://raw.githubusercontent.com/anridro/youtube-l
 
 ```sh
 # Entware
-/opt/etc/init.d/S99livemonitor stop && rm -f /opt/etc/init.d/S99livemonitor && rm -rf /opt/live-monitor
+/opt/etc/init.d/S99liveradar stop && rm -f /opt/etc/init.d/S99liveradar && rm -rf /opt/liveradar
 # OpenWrt
-/etc/init.d/livemonitor stop; /etc/init.d/livemonitor disable; rm -f /etc/init.d/livemonitor; rm -rf /root/live-monitor
+/etc/init.d/liveradar stop; /etc/init.d/liveradar disable; rm -f /etc/init.d/liveradar; rm -rf /root/liveradar
 ```
 
 ## Если что-то не работает

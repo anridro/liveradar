@@ -1,19 +1,19 @@
-# Live Monitor (YouTube, Twitch, Kick) для TerraMaster F4-424 Max.
-# Перед запуском поменяйте путь /Volume1/docker/yt-live-monitor на свой,
+# LiveRadar (YouTube, Twitch, Kick) для TerraMaster F4-424 Max.
+# Перед запуском поменяйте путь /Volume1/docker/liveradar на свой,
 # если папка с файлами лежит в другом месте.
 
 services:
-  yt-live-monitor:
+  liveradar:
     image: node:22-alpine
-    container_name: yt-live-monitor
+    container_name: liveradar
     restart: unless-stopped
     working_dir: /app
     command: ["node", "server.js"]
     ports:
       - "8095:8090"            # веб-интерфейс: http://IP-NAS:8095 (слева — порт на NAS, его и меняйте)
     volumes:
-      - /Volume1/docker/yt-live-monitor/app:/app:ro
-      - /Volume1/docker/yt-live-monitor/data:/data
+      - /Volume1/docker/liveradar/app:/app:ro
+      - /Volume1/docker/liveradar/data:/data
     environment:
       TELEGRAM_BOT_TOKEN: "123456789:ВСТАВЬТЕ_ТОКЕН_ОТ_BOTFATHER"
       TELEGRAM_CHAT_ID: ""     # ваш chat_id; несколько — через запятую

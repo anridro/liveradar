@@ -1,5 +1,5 @@
 'use strict';
-// Live Monitor — серверная версия (NAS, компьютер, Raspberry Pi, роутер, Android/Termux).
+// LiveRadar — серверная версия (NAS, компьютер, Raspberry Pi, роутер, Android/Termux).
 // Без внешних зависимостей: только Node.js 18+ (встроенные fetch, http, fs).
 
 const http = require('node:http');
@@ -485,7 +485,7 @@ function setPollMinutes(m) {
 }
 
 const exportText = () =>
-  `# YouTube Live Monitor — ${state.channels.length} каналов, ${new Date().toISOString().slice(0, 10)}\n` +
+  `# LiveRadar — ${state.channels.length} каналов, ${new Date().toISOString().slice(0, 10)}\n` +
   state.channels.map((c) => c.url).join('\n') + '\n';
 
 function parseImport(text) {
@@ -512,7 +512,7 @@ function summarize(r) {
 
 // ---------- Команды бота ----------
 const HELP = [
-  '<b>Live Monitor</b> — YouTube 🟥 · Twitch 🟪 · Kick 🟩',
+  '<b>LiveRadar</b> — YouTube 🟥 · Twitch 🟪 · Kick 🟩',
   '/live — кто сейчас в эфире',
   '/list — все каналы (с номерами)',
   '/add ссылки… — добавить (можно списком, по строке)',
@@ -621,7 +621,7 @@ async function handleUpdate(u) {
       const fd = new FormData();
       fd.append('chat_id', chatId);
       fd.append('document', new Blob([exportText()], { type: 'text/plain' }),
-        `youtube-channels-${new Date().toISOString().slice(0, 10)}.txt`);
+        `liveradar-channels-${new Date().toISOString().slice(0, 10)}.txt`);
       return tg('sendDocument', fd, 30000);
     }
     default: {
@@ -707,7 +707,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/health') return sendJson(res, 200, { ok: true });
     if (!authorized(req)) {
-      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="YouTube Live Monitor", charset="UTF-8"' });
+      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="LiveRadar", charset="UTF-8"' });
       return res.end('Нужен пароль');
     }
     const url = new URL(req.url, 'http://x');
@@ -736,7 +736,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/export') {
       res.writeHead(200, {
         'Content-Type': 'text/plain; charset=utf-8',
-        'Content-Disposition': `attachment; filename="youtube-channels-${new Date().toISOString().slice(0, 10)}.txt"`,
+        'Content-Disposition': `attachment; filename="liveradar-channels-${new Date().toISOString().slice(0, 10)}.txt"`,
       });
       return res.end(exportText());
     }
@@ -752,7 +752,7 @@ const server = http.createServer(async (req, res) => {
       if (!TG || !ENV.chatIds.length) return sendJson(res, 200, { ok: false, error: 'Не заданы TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID' });
       const errors = [];
       for (const chat_id of ENV.chatIds) {
-        try { await tg('sendMessage', { chat_id, text: '✅ YouTube Live Monitor: связь с ботом работает' }); }
+        try { await tg('sendMessage', { chat_id, text: '✅ LiveRadar: связь с ботом работает' }); }
         catch (e) { errors.push(`${chat_id}: ${e.message}`); }
       }
       return sendJson(res, 200, errors.length ? { ok: false, error: errors.join('; ') } : { ok: true });

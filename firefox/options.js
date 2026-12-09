@@ -107,11 +107,11 @@ $('#export').onclick = async () => {
   if (!res.urls.length) { $('#ioStatus').textContent = 'Список пуст — нечего экспортировать.'; return; }
 
   const date = new Date().toISOString().slice(0, 10);
-  const body = `# YouTube Live Monitor — ${res.urls.length} каналов, ${date}\n` + res.urls.join('\n') + '\n';
+  const body = `# LiveRadar — ${res.urls.length} каналов, ${date}\n` + res.urls.join('\n') + '\n';
   const url = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `youtube-channels-${date}.txt`;
+  a.download = `liveradar-channels-${date}.txt`;
   document.body.appendChild(a);
   a.click();
   a.remove();

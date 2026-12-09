@@ -1,7 +1,7 @@
 @echo off
-rem Live Monitor - zapusk na Windows. Nuzhen Node.js LTS: https://nodejs.org
+rem LiveRadar - zapusk na Windows. Nuzhen Node.js LTS: https://nodejs.org
 cd /d "%~dp0"
-title Live Monitor
+title LiveRadar
 where node >nul 2>nul
 if errorlevel 1 (
   echo Node.js not found. Install Node.js LTS from https://nodejs.org and run again.

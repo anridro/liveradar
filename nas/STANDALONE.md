@@ -1,4 +1,4 @@
-# Сервер Live Monitor без NAS
+# Сервер LiveRadar без NAS
 
 Серверная версия (уведомления в Telegram, бот, веб-страница) — это одна небольшая программа на
 **Node.js** без дополнительных библиотек. Её можно запустить не только на NAS, а на любом устройстве,
@@ -44,7 +44,7 @@
 
 1. Установите **Node.js LTS** с сайта <https://nodejs.org> (кнопка «LTS», установщик `.msi`,
    все пункты по умолчанию).
-2. Скопируйте папку `app` в постоянное место, например `C:\LiveMonitor`.
+2. Скопируйте папку `app` в постоянное место, например `C:\LiveRadar`.
 3. Запустите **`start.bat`** двойным щелчком. Он создаст `config.env` и откроет его в Блокноте —
    впишите токен бота, сохраните (Ctrl+S), закройте Блокнот и снова запустите `start.bat`.
 4. Если Windows спросит про брандмауэр — разрешите доступ в **частных сетях**
@@ -73,8 +73,8 @@
 ### Вариант 1. Через Docker (если Docker уже стоит)
 
 Используйте [`docker-compose.yml`](docker-compose.yml) из этой папки, заменив пути
-`/Volume1/docker/yt-live-monitor/...` на свои, например `/home/pi/live-monitor/app` и
-`/home/pi/live-monitor/data`. Запуск: `docker compose up -d`.
+`/Volume1/docker/liveradar/...` на свои, например `/home/pi/liveradar/app` и
+`/home/pi/liveradar/data`. Запуск: `docker compose up -d`.
 
 ### Вариант 2. Без Docker
 
@@ -83,12 +83,12 @@
 sudo apt update && sudo apt install -y nodejs
 node -v
 
-# 2. Файлы: скопируйте папку app, например, в /opt/live-monitor
-sudo mkdir -p /opt/live-monitor && sudo cp -r app/* /opt/live-monitor/
-sudo chown -R $USER /opt/live-monitor
+# 2. Файлы: скопируйте папку app, например, в /opt/liveradar
+sudo mkdir -p /opt/liveradar && sudo cp -r app/* /opt/liveradar/
+sudo chown -R $USER /opt/liveradar
 
 # 3. Настройки
-cd /opt/live-monitor
+cd /opt/liveradar
 cp config.example.env config.env
 nano config.env          # впишите токен, Ctrl+O, Enter, Ctrl+X
 
@@ -99,16 +99,16 @@ node server.js
 Если `node -v` показывает версию ниже 18 — поставьте свежую версию по инструкции
 <https://github.com/nodesource/distributions>.
 
-**Автозапуск (systemd):** создайте файл `/etc/systemd/system/live-monitor.service`:
+**Автозапуск (systemd):** создайте файл `/etc/systemd/system/liveradar.service`:
 
 ```ini
 [Unit]
-Description=Live Monitor (YouTube, Twitch, Kick)
+Description=LiveRadar (YouTube, Twitch, Kick)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-WorkingDirectory=/opt/live-monitor
+WorkingDirectory=/opt/liveradar
 ExecStart=/usr/bin/node server.js
 Restart=always
 RestartSec=10
@@ -122,8 +122,8 @@ WantedBy=multi-user.target
 
 ```sh
 sudo systemctl daemon-reload
-sudo systemctl enable --now live-monitor
-journalctl -u live-monitor -f      # логи
+sudo systemctl enable --now liveradar
+journalctl -u liveradar -f      # логи
 ```
 
 ---
@@ -165,22 +165,22 @@ journalctl -u live-monitor -f      # логи
    opkg install node
    node -v
    ```
-5. Скопируйте файлы папки `app` в `/opt/live-monitor` (программой WinSCP по SFTP, порт 222)
+5. Скопируйте файлы папки `app` в `/opt/liveradar` (программой WinSCP по SFTP, порт 222)
    и создайте настройки:
    ```sh
-   cd /opt/live-monitor
+   cd /opt/liveradar
    cp config.example.env config.env
    vi config.env            # или: opkg install nano && nano config.env
    node server.js           # проверочный запуск, Ctrl+C — остановить
    ```
-6. **Автозапуск:** создайте файл `/opt/etc/init.d/S99livemonitor`:
+6. **Автозапуск:** создайте файл `/opt/etc/init.d/S99liveradar`:
    ```sh
    #!/bin/sh
    ENABLED=yes
    PROCS=node
-   ARGS="/opt/live-monitor/server.js"
+   ARGS="/opt/liveradar/server.js"
    PREARGS=""
-   DESC="Live Monitor"
+   DESC="LiveRadar"
    PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin
    export NODE_OPTIONS="--max-old-space-size=96"
 
@@ -188,8 +188,8 @@ journalctl -u live-monitor -f      # логи
    ```
    и включите его:
    ```sh
-   chmod +x /opt/etc/init.d/S99livemonitor
-   /opt/etc/init.d/S99livemonitor start
+   chmod +x /opt/etc/init.d/S99liveradar
+   /opt/etc/init.d/S99liveradar start
    ```
 
 Веб-страница: `http://192.168.1.1:8095` (адрес роутера). Если порт занят — поменяйте `PORT` в `config.env`.
@@ -198,8 +198,8 @@ journalctl -u live-monitor -f      # логи
 
 1. Установите прошивку **Asuswrt-Merlin**, вставьте USB-флешку.
 2. По SSH запустите `amtm` → установите **Entware**.
-3. Дальше — как для Keenetic, начиная с шага 4 (`opkg install node`, папка `/opt/live-monitor`,
-   скрипт `/opt/etc/init.d/S99livemonitor`).
+3. Дальше — как для Keenetic, начиная с шага 4 (`opkg install node`, папка `/opt/liveradar`,
+   скрипт `/opt/etc/init.d/S99liveradar`).
 
 ### OpenWrt
 
@@ -211,9 +211,9 @@ journalctl -u live-monitor -f      # логи
    node -v
    ```
    Если пакета `node` нет для вашего процессора — роутер не подходит.
-3. Скопируйте файлы `app` в `/mnt/usb/live-monitor`, создайте `config.env` и допишите в него
-   `DATA_DIR=/mnt/usb/live-monitor/data` (чтобы данные писались на флешку, а не во встроенную память).
-4. **Автозапуск:** файл `/etc/init.d/livemonitor`:
+3. Скопируйте файлы `app` в `/mnt/usb/liveradar`, создайте `config.env` и допишите в него
+   `DATA_DIR=/mnt/usb/liveradar/data` (чтобы данные писались на флешку, а не во встроенную память).
+4. **Автозапуск:** файл `/etc/init.d/liveradar`:
    ```sh
    #!/bin/sh /etc/rc.common
    START=99
@@ -221,7 +221,7 @@ journalctl -u live-monitor -f      # логи
 
    start_service() {
      procd_open_instance
-     procd_set_param command /usr/bin/node /mnt/usb/live-monitor/server.js
+     procd_set_param command /usr/bin/node /mnt/usb/liveradar/server.js
      procd_set_param env NODE_OPTIONS=--max-old-space-size=96
      procd_set_param respawn
      procd_set_param stdout 1
@@ -230,9 +230,9 @@ journalctl -u live-monitor -f      # логи
    }
    ```
    ```sh
-   chmod +x /etc/init.d/livemonitor
-   /etc/init.d/livemonitor enable
-   /etc/init.d/livemonitor start
+   chmod +x /etc/init.d/liveradar
+   /etc/init.d/liveradar enable
+   /etc/init.d/liveradar start
    logread -f | grep node        # логи
    ```
 
@@ -251,8 +251,8 @@ journalctl -u live-monitor -f      # логи
    ```
 3. Скопируйте папку `app` в память телефона, в папку **Download**, затем:
    ```sh
-   cp -r ~/storage/downloads/app ~/live-monitor
-   cd ~/live-monitor
+   cp -r ~/storage/downloads/app ~/liveradar
+   cd ~/liveradar
    sh start.sh                     # создаст config.env
    nano config.env                 # впишите токен; Ctrl+O, Enter, Ctrl+X
    termux-wake-lock                # не давать телефону засыпать
@@ -264,8 +264,8 @@ journalctl -u live-monitor -f      # логи
    затем в Termux:
    ```sh
    mkdir -p ~/.termux/boot
-   printf '#!/data/data/com.termux/files/usr/bin/sh\ntermux-wake-lock\ncd ~/live-monitor && sh start.sh\n' > ~/.termux/boot/live-monitor
-   chmod +x ~/.termux/boot/live-monitor
+   printf '#!/data/data/com.termux/files/usr/bin/sh\ntermux-wake-lock\ncd ~/liveradar && sh start.sh\n' > ~/.termux/boot/liveradar
+   chmod +x ~/.termux/boot/liveradar
    ```
 
 Веб-страница на самом телефоне: `http://localhost:8095`.

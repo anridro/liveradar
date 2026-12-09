@@ -1,4 +1,4 @@
-# Live Monitor — расширение для браузера
+# LiveRadar — расширение для браузера
 
 Расширение для браузеров на движке **Chromium**: Google Chrome, Microsoft Edge, Яндекс Браузер, Opera, Vivaldi, Brave и других.
 

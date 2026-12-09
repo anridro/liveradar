@@ -1,4 +1,4 @@
-# 🔴 Live Monitor — YouTube · Twitch · Kick
+# 🔴 LiveRadar — YouTube · Twitch · Kick
 
 Следит за прямыми эфирами на выбранных каналах **YouTube, Twitch и Kick** и сообщает, когда эфир начался.
 

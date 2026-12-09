@@ -1,11 +1,11 @@
 #!/bin/sh
-# Установщик Live Monitor для роутера (Entware: Keenetic, ASUS Merlin, Padavan… / OpenWrt).
+# Установщик LiveRadar для роутера (Entware: Keenetic, ASUS Merlin, Padavan… / OpenWrt).
 # Запуск на роутере по SSH:
-#   curl -fsSL https://raw.githubusercontent.com/anridro/youtube-live-monitor/main/router/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/anridro/liveradar/main/router/install.sh | sh
 # или, если файлы уже скопированы на роутер:  sh install.sh
 
 set -e
-REPO_RAW="https://raw.githubusercontent.com/anridro/youtube-live-monitor/main/router"
+REPO_RAW="https://raw.githubusercontent.com/anridro/liveradar/main/router"
 SRC_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo .)
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -13,11 +13,11 @@ die() { printf '\n\033[31mОшибка: %s\033[0m\n' "$*" >&2; exit 1; }
 
 # ---------- Определяем систему ----------
 if [ -x /opt/bin/opkg ] && [ -d /opt/etc/init.d ]; then
-  SYSTEM=entware; PKG="/opt/bin/opkg"; DIR=${DIR:-/opt/live-monitor}
+  SYSTEM=entware; PKG="/opt/bin/opkg"; DIR=${DIR:-/opt/liveradar}
 elif [ -f /etc/openwrt_release ]; then
   SYSTEM=openwrt
   if command -v apk >/dev/null 2>&1; then PKG=apk; else PKG=opkg; fi
-  DIR=${DIR:-/root/live-monitor}
+  DIR=${DIR:-/root/liveradar}
 else
   die "не найден Entware (/opt) или OpenWrt. Сначала установите Entware — см. router/README.md"
 fi
@@ -41,15 +41,15 @@ curl -sI --max-time 15 https://api.telegram.org >/dev/null 2>&1 || die "нет H
 
 # ---------- Файлы ----------
 mkdir -p "$DIR"
-if [ -f "$SRC_DIR/live-monitor.sh" ] && [ "$SRC_DIR" != "$DIR" ]; then
-  cp "$SRC_DIR/live-monitor.sh" "$DIR/"
+if [ -f "$SRC_DIR/liveradar.sh" ] && [ "$SRC_DIR" != "$DIR" ]; then
+  cp "$SRC_DIR/liveradar.sh" "$DIR/"
   [ -f "$SRC_DIR/config.example.env" ] && cp "$SRC_DIR/config.example.env" "$DIR/"
-elif [ ! -f "$DIR/live-monitor.sh" ] || [ "$UPDATE" = 1 ]; then
+elif [ ! -f "$DIR/liveradar.sh" ] || [ "$UPDATE" = 1 ]; then
   say "Скачиваю скрипт с GitHub"
-  curl -fsSL "$REPO_RAW/live-monitor.sh" -o "$DIR/live-monitor.sh" || die "не удалось скачать live-monitor.sh"
+  curl -fsSL "$REPO_RAW/liveradar.sh" -o "$DIR/liveradar.sh" || die "не удалось скачать liveradar.sh"
   curl -fsSL "$REPO_RAW/config.example.env" -o "$DIR/config.example.env" || true
 fi
-chmod +x "$DIR/live-monitor.sh"
+chmod +x "$DIR/liveradar.sh"
 
 if [ ! -f "$DIR/config.env" ]; then
   if [ -f "$DIR/config.example.env" ]; then cp "$DIR/config.example.env" "$DIR/config.env"; else : > "$DIR/config.env"; fi
@@ -64,21 +64,21 @@ fi
 
 # ---------- Автозапуск ----------
 if [ "$SYSTEM" = entware ]; then
-  INIT=/opt/etc/init.d/S99livemonitor
+  INIT=/opt/etc/init.d/S99liveradar
   cat > "$INIT" <<EOF
 #!/bin/sh
-# Live Monitor — автозапуск (Entware)
+# LiveRadar — автозапуск (Entware)
 PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-PIDFILE=/tmp/live-monitor.pid
+PIDFILE=/tmp/liveradar.pid
 running() { [ -f "\$PIDFILE" ] && kill -0 "\$(cat "\$PIDFILE")" 2>/dev/null; }
 
 case "\$1" in
   start)
     if running; then echo "Уже запущен"; exit 0; fi
-    LOG_FILE=/tmp/live-monitor.log sh "$DIR/live-monitor.sh" run >> /tmp/live-monitor.err 2>&1 &
+    LOG_FILE=/tmp/liveradar.log sh "$DIR/liveradar.sh" run >> /tmp/liveradar.err 2>&1 &
     echo \$! > "\$PIDFILE"
-    echo "Live Monitor запущен (лог: /tmp/live-monitor.log)" ;;
+    echo "LiveRadar запущен (лог: /tmp/liveradar.log)" ;;
   stop)
     if running; then kill "\$(cat "\$PIDFILE")"; rm -f "\$PIDFILE"; echo "Остановлен"; else echo "Не был запущен"; fi ;;
   restart)
@@ -91,16 +91,16 @@ EOF
   chmod +x "$INIT"
   "$INIT" restart >/dev/null 2>&1 || "$INIT" start
 else
-  INIT=/etc/init.d/livemonitor
+  INIT=/etc/init.d/liveradar
   cat > "$INIT" <<EOF
 #!/bin/sh /etc/rc.common
-# Live Monitor — автозапуск (OpenWrt, procd)
+# LiveRadar — автозапуск (OpenWrt, procd)
 START=99
 USE_PROCD=1
 
 start_service() {
   procd_open_instance
-  procd_set_param command /bin/sh $DIR/live-monitor.sh run
+  procd_set_param command /bin/sh $DIR/liveradar.sh run
   procd_set_param respawn 3600 10 0
   procd_set_param stdout 1
   procd_set_param stderr 1
@@ -124,4 +124,4 @@ cat <<EOF
 3. Перезапустите: $INIT restart
 4. Добавьте каналы боту: /add https://www.youtube.com/@ник https://www.twitch.tv/ник kick:ник
 EOF
-[ "$SYSTEM" = entware ] && echo "Лог: tail -f /tmp/live-monitor.log" || echo "Лог: logread -f | grep live-monitor"
+[ "$SYSTEM" = entware ] && echo "Лог: tail -f /tmp/liveradar.log" || echo "Лог: logread -f | grep liveradar"
