@@ -9,8 +9,8 @@
 
 | Папка | Что это | Где работает |
 |---|---|---|
-| [`extension/`](extension/) | Расширение для браузеров на движке Chromium | В браузере на компьютере |
-| [`firefox/`](firefox/) | То же расширение для Mozilla Firefox | В Firefox на компьютере |
+| [`extension/`](extension/) | Расширение для браузеров на движке Chromium (Google Chrome, Microsoft Edge, Яндекс Браузер, Opera, Opera GX, Vivaldi, Brave и другие) | В браузере на компьютере |
+| [`firefox/`](firefox/) | То же расширение для Mozilla Firefox (Firefox, Firefox ESR, Developer Edition, Nightly и браузеры на его основе: Waterfox, LibreWolf, Floorp, Zen) | В Firefox на компьютере |
 | [`nas/`](nas/) | Сервер в Docker + Telegram-бот + веб-страница | На NAS / домашнем сервере, уведомления на телефон |
 
 ## Возможности
