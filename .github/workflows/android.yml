@@ -1,0 +1,52 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Сборка LiveRadar Lite и LiveRadar BIG
+        run: gradle -p android dist --no-daemon --stacktrace
+
+      - name: Версия
+        id: v
+        run: echo "name=$(grep -oP "def appVersion = '\K[^']+" android/app/build.gradle)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveRadar-${{ steps.v.outputs.name }}
+          path: android/dist/*.apk
+
+      - name: Выпуск на странице Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ steps.v.outputs.name }}
+          name: LiveRadar для Android ${{ steps.v.outputs.name }}
+          make_latest: true
+          files: android/dist/*.apk
+          body: |
+            **LiveRadar-Lite-${{ steps.v.outputs.name }}.apk** — обычная версия.
+            **LiveRadar-BIG-${{ steps.v.outputs.name }}.apk** — со встроенным обходом блокировок ByeDPI (если YouTube замедлен провайдером).
+
+            Скачайте нужный файл ниже (раздел Assets) и откройте его на телефоне.
+            Инструкция: https://github.com/anridro/liveradar/tree/main/android
