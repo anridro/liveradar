@@ -3,7 +3,7 @@
 Следит за прямыми эфирами на выбранных каналах **YouTube, Twitch и Kick** и сообщает, когда эфир начался.
 
 > 📥 **Как установить — пошаговая инструкция: [INSTALL.md](INSTALL.md)**
-> (Chrome, Edge, Яндекс, Opera · Firefox · сервер на NAS с Telegram)
+> (Chrome, Edge, Яндекс, Opera · Firefox · Android · сервер на NAS с Telegram)
 
 Проект состоит из нескольких независимых частей — выберите нужную:
 
@@ -12,6 +12,7 @@
 | [`extension/`](extension/) | Расширение для браузеров на движке Chromium (Google Chrome, Microsoft Edge, Яндекс Браузер, Opera, Opera GX, Vivaldi, Brave и другие) | В браузере на компьютере |
 | [`firefox/`](firefox/) | То же расширение для Mozilla Firefox (Firefox, Firefox ESR, Developer Edition, Nightly и браузеры на его основе: Waterfox, LibreWolf, Floorp, Zen) | В Firefox на компьютере |
 | [`nas/`](nas/) | Сервер в Docker + Telegram-бот + веб-страница | На NAS, компьютере с Windows, Raspberry Pi или Android-телефоне — уведомления на телефон ([без NAS](nas/STANDALONE.md)) |
+| [`android/`](android/) | Приложение для Android с виджетом «В эфире» и уведомлениями — [скачать APK](https://github.com/anridro/liveradar/releases/latest) | На телефоне, без NAS и компьютера |
 | [`router/`](router/) | Лёгкая версия для роутера: shell-скрипт + Telegram-бот | На роутере с Entware или OpenWrt (Keenetic, ASUS Merlin, OpenWrt) |
 
 ## Возможности

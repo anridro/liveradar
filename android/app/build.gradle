@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.anridro.liveradar'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.anridro.liveradar'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    // Ключ подписи лежит в репозитории, чтобы любая сборка ставилась поверх предыдущей.
+    signingConfigs {
+        release {
+            storeFile file('../liveradar-release.keystore')
+            storePassword 'liveradar'
+            keyAlias 'liveradar'
+            keyPassword 'liveradar'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
