@@ -4,50 +4,45 @@
   <meta charset="utf-8">
   <title>LiveRadar — настройки</title>
   <link rel="icon" href="icon32.png">
+  <link rel="stylesheet" href="theme.css">
+  <script src="theme.js"></script>
   <style>
-    body { font: 14px system-ui, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; color: #222; }
-    h1 { font-size: 20px; margin-top: 0; display: flex; align-items: center; gap: 10px; }
-    h1 img { width: 32px; height: 32px; }
-    h2 { font-size: 15px; margin-top: 28px; border-bottom: 1px solid #eee; padding-bottom: 6px; }
+    html { padding: 20px 12px; min-height: 100%; box-sizing: border-box; }
+    body { max-width: 760px; margin: 0 auto; padding: 0 16px 40px; overflow: hidden;
+           border-radius: var(--panel-radius); box-shadow: 0 6px 30px rgba(0,0,0,.12); }
+    h1 { font-size: 20px; margin: 0 -16px 8px; padding: 16px; display: flex; align-items: center; gap: 10px;
+         background: linear-gradient(135deg, var(--btn), var(--accent)); color: var(--btn-fg);
+         border-radius: 0 0 calc(var(--panel-radius) * .8) calc(var(--panel-radius) * .8); }
+    h1 img { width: 32px; height: 32px; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }
+    h2 { font-size: 15px; margin-top: 28px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
     .row { display: flex; gap: 8px; margin: 10px 0; align-items: center; flex-wrap: wrap; }
-    input[type=text] { flex: 1; min-width: 240px; padding: 8px; }
-    input[type=number] { width: 80px; padding: 8px; }
-    textarea { width: 100%; box-sizing: border-box; min-height: 110px; padding: 8px; font: 13px ui-monospace, monospace; }
-    button { padding: 8px 14px; cursor: pointer; }
-    button:disabled { opacity: .6; cursor: default; }
-    .primary { background: #cc0000; color: #fff; border: none; border-radius: 4px; }
-    .muted { color: #888; font-size: 12px; white-space: pre-line; }
-    ul { list-style: none; padding: 0; }
-    li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 8px; border-bottom: 1px solid #eee; }
-    li.live { background: #fff2f2; }
-    .avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: #eee; }
-    .body { flex: 1; min-width: 0; }
-    .nick { font-weight: 600; word-break: break-all; }
-    .meta { font-size: 13px; color: #555; margin-top: 3px; word-break: break-word; }
-    .meta a { color: #06c; text-decoration: none; }
-    .liveinfo { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 3px; }
-    .pf { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 5px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; color: #fff; }
-    .pf-youtube { background: #cc0000; } .pf-twitch { background: #9146ff; } .pf-kick { background: #53fc18; color: #000; }
-    .category { color: #666; }
-    .island { border: 2px solid #cc0000; border-radius: 10px; background: #fff5f5; margin: 0 0 12px; overflow: hidden; }
-    .island.empty { border: 1px dashed #ccc; background: #fafafa; }
-    .island-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: #cc0000; color: #fff; font-weight: 700; }
-    .island.empty .island-head { background: none; color: #888; font-weight: 400; font-size: 12px; }
-    .island-count { background: #fff; color: #cc0000; border-radius: 10px; padding: 0 7px; font-size: 12px; line-height: 18px; }
-    .island-sort { margin-left: auto; font-weight: 400; font-size: 11px; opacity: .85; }
-    .island ul { margin: 0; }
-    .island li { background: transparent; border-bottom: 1px solid #f3d0d0; }
-    .island li:last-child { border-bottom: none; }
-    .island li .meta a { font-weight: 600; }
-    .rest-title { font-size: 12px; color: #888; margin: 4px 2px 2px; text-transform: uppercase; letter-spacing: .03em; }
-    ul.rest li.live { background: none; }
-    .viewers { color: #c00; font-weight: 600; }
-    .uptime { color: #333; font-variant-numeric: tabular-nums; }
-    .err { color: #a00; }
-    .off { color: #888; }
-    .del { background: none; border: none; color: #c00; font-size: 16px; cursor: pointer; align-self: center; }
+    input[type=text] { flex: 1; min-width: 240px; padding: 9px 12px; }
+    input[type=number] { width: 80px; padding: 9px; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 110px; padding: 9px 12px; font: 13px ui-monospace, monospace; }
+    .muted { font-size: 12px; white-space: pre-line; }
+    li { gap: 12px; align-items: flex-start; padding: 10px 8px; }
+    .island li { padding: 10px 12px; }
+    .avatar { width: 48px; height: 48px; }
+    .nick { word-break: break-all; }
+    .meta { font-size: 13px; margin-top: 3px; }
+    .liveinfo { gap: 14px; margin-top: 3px; }
     label.inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
-    #count { color: #888; font-weight: normal; }
+    #count { color: var(--muted); font-weight: normal; }
+    /* Оформление */
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+    .preset { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; font-weight: 500; }
+    .sw { display: inline-flex; border-radius: 999px; overflow: hidden; border: 1px solid rgba(128,128,128,.35); }
+    .sw i { width: 12px; height: 20px; display: block; }
+    .colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+    .color { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--card);
+             border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+    .color input[type=color] { width: 38px; height: 30px; padding: 0; border: none; background: none; cursor: pointer; }
+    .color input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+    .color input[type=color]::-webkit-color-swatch { border: 1px solid rgba(128,128,128,.4); border-radius: 8px; }
+    .color input[type=color]::-moz-color-swatch { border: 1px solid rgba(128,128,128,.4); border-radius: 8px; }
+    .color b { display: block; font-size: 13px; }
+    .color small { color: var(--muted); font-size: 11px; }
+    .color input[type=range] { flex: 1; accent-color: var(--btn); }
   </style>
 </head>
 <body>
@@ -91,7 +86,24 @@
   </div>
   <div class="muted" id="intervalStatus"></div>
 
+  <h2>Оформление</h2>
+  <div class="muted">Готовые темы — одним нажатием, или подберите свои цвета ниже. Изменения сразу видны здесь и в окне расширения.</div>
+  <div class="presets" id="presets"></div>
+  <div class="colors">
+    <label class="color"><input type="color" id="c-panel"><span><b>Панель</b><small>фон окна и настроек</small></span></label>
+    <label class="color"><input type="color" id="c-accent"><span><b>Островок эфиров</b><small>шапка и рамка</small></span></label>
+    <label class="color"><input type="color" id="c-island"><span><b>Фон островка</b><small>подложка под эфирами</small></span></label>
+    <label class="color"><input type="color" id="c-button"><span><b>Кнопки</b><small>основной цвет кнопок</small></span></label>
+    <label class="color"><span><b>Скругление кнопок</b><small id="radiusVal"></small></span><input type="range" id="c-radius" min="0" max="24" step="1"></label>
+    <label class="color"><span><b>Скругление панели</b><small id="panelRadiusVal"></small></span><input type="range" id="c-panelRadius" min="0" max="28" step="1"></label>
+  </div>
+  <div class="row">
+    <button id="themeReset">Сбросить оформление</button>
+    <span class="muted" id="themeStatus"></span>
+  </div>
+
   <script src="ui.js"></script>
   <script src="options.js"></script>
+  <script src="theme-options.js"></script>
 </body>
 </html>

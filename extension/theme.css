@@ -1,0 +1,79 @@
+/* Общие стили LiveRadar. Цвета задаёт theme.js через CSS-переменные. */
+:root {
+  --bg: #fff; --fg: #1d1f24; --muted: #6b7280; --line: #e6e6e6; --card: #f5f5f5; --input: #fff;
+  --link: #0b62c4; --accent: #e0182d; --accent-fg: #fff; --accent-soft: #f08c96;
+  --island: #fff4f5; --island-fg: #1d1f24; --island-muted: #5f6570; --island-line: #f3c6cb; --island-link: #e0182d;
+  --btn: #e0182d; --btn-fg: #fff; --btn-2: #e0182d; --btn-outline: #e0182d; --btn-ghost: #fdeced;
+  --radius: 12px; --panel-radius: 16px; --frame: #f3dfe1; --err: #b00020;
+}
+html { background: var(--frame); overflow: auto; }
+body { background: var(--bg); color: var(--fg); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; transition: background .2s, color .2s; }
+a { color: var(--link); }
+
+/* Кнопки — скруглённые */
+button {
+  font: inherit; font-weight: 600; cursor: pointer;
+  padding: 8px 16px; border-radius: var(--radius);
+  background: var(--btn-ghost); color: var(--btn-outline);
+  border: 1.5px solid var(--btn-outline);
+  transition: transform .08s, filter .15s, box-shadow .15s, background .15s;
+}
+button:hover:not(:disabled) { filter: brightness(1.06); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+button:active:not(:disabled) { transform: translateY(1px) scale(.99); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary {
+  background: linear-gradient(135deg, var(--btn), var(--btn-2));
+  color: var(--btn-fg); border-color: transparent;
+}
+button.del {
+  background: none; border: none; box-shadow: none; color: var(--err);
+  font-size: 16px; padding: 4px 8px; align-self: center; border-radius: 50%;
+}
+button.del:hover { background: var(--card); }
+
+input[type=text], input[type=number], textarea {
+  background: var(--input); color: var(--fg);
+  border: 1.5px solid var(--line); border-radius: calc(var(--radius) * .7 + 2px); outline: none;
+}
+input[type=text]:focus, input[type=number]:focus, textarea:focus { border-color: var(--btn-outline); }
+
+/* Список каналов */
+ul { list-style: none; padding: 0; }
+li { display: flex; gap: 10px; border-bottom: 1px solid var(--line); }
+.avatar { border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--card); }
+.body { flex: 1; min-width: 0; }
+.nick { font-weight: 600; }
+.meta { color: var(--muted); word-break: break-word; }
+.meta a { color: var(--link); text-decoration: none; }
+.meta a:hover { text-decoration: underline; }
+.liveinfo { display: flex; gap: 12px; flex-wrap: wrap; }
+.pf { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 999px; margin-right: 6px; vertical-align: 1px; color: #fff; }
+.pf-youtube { background: #e0182d; } .pf-twitch { background: #9146ff; } .pf-kick { background: #53fc18; color: #000; }
+.category { color: var(--muted); }
+.viewers { color: var(--accent); font-weight: 600; }
+.uptime { font-variant-numeric: tabular-nums; }
+.off { color: var(--muted); }
+.err { color: var(--err); }
+.muted { color: var(--muted); }
+
+/* Островок эфиров */
+.island {
+  border: 2px solid var(--accent); border-radius: 14px; background: var(--island); color: var(--island-fg);
+  margin: 0 0 12px; overflow: hidden; box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.island.empty { border: 1.5px dashed var(--line); background: var(--card); box-shadow: none; }
+.island-head {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-soft)); color: var(--accent-fg); font-weight: 700;
+}
+.island.empty .island-head { background: none; color: var(--muted); font-weight: 400; font-size: 12px; }
+.island-count { background: var(--accent-fg); color: var(--accent); border-radius: 999px; padding: 0 8px; font-size: 12px; line-height: 18px; }
+.island-sort { margin-left: auto; font-weight: 400; font-size: 11px; opacity: .9; }
+.island ul { margin: 0; }
+.island li { background: transparent; border-bottom: 1px solid var(--island-line); }
+.island li:last-child { border-bottom: none; }
+.island .meta, .island .category { color: var(--island-muted); }
+.island .meta a { color: var(--island-link); font-weight: 600; }
+.island .viewers { color: var(--island-link); }
+.rest-title { font-size: 11px; color: var(--muted); margin: 4px 2px 4px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+ul.rest li.live { background: none; }

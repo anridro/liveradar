@@ -2,48 +2,34 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <link rel="stylesheet" href="theme.css">
+  <script src="theme.js"></script>
   <style>
-    body { font: 14px system-ui, sans-serif; width: 360px; padding: 12px; margin: 0; }
-    h1 { font-size: 15px; margin: 0 0 10px; }
-    ul { list-style: none; padding: 0; margin: 0 0 10px; }
-    #list { max-height: 500px; overflow-y: auto; margin-bottom: 10px; }
-    li { display: flex; gap: 10px; padding: 8px 6px; border-bottom: 1px solid #eee; }
-    li.live { background: #fff0f0; }
-    .avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: #eee; }
-    .body { flex: 1; min-width: 0; }
-    .nick { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .meta { font-size: 12px; color: #555; margin-top: 2px; word-break: break-word; }
-    .meta a { color: #06c; text-decoration: none; }
-    .liveinfo { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
-    .pf { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 5px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; color: #fff; }
-    .pf-youtube { background: #cc0000; } .pf-twitch { background: #9146ff; } .pf-kick { background: #53fc18; color: #000; }
-    .category { color: #666; }
-    .island { border: 2px solid #cc0000; border-radius: 10px; background: #fff5f5; margin: 0 0 12px; overflow: hidden; }
-    .island.empty { border: 1px dashed #ccc; background: #fafafa; }
-    .island-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: #cc0000; color: #fff; font-weight: 700; }
-    .island.empty .island-head { background: none; color: #888; font-weight: 400; font-size: 12px; }
-    .island-count { background: #fff; color: #cc0000; border-radius: 10px; padding: 0 7px; font-size: 12px; line-height: 18px; }
-    .island-sort { margin-left: auto; font-weight: 400; font-size: 11px; opacity: .85; }
-    .island ul { margin: 0; }
-    .island li { background: transparent; border-bottom: 1px solid #f3d0d0; }
-    .island li:last-child { border-bottom: none; }
-    .island li .meta a { font-weight: 600; }
-    .rest-title { font-size: 12px; color: #888; margin: 4px 2px 2px; text-transform: uppercase; letter-spacing: .03em; }
-    ul.rest li.live { background: none; }
-    .viewers { color: #c00; font-weight: 600; }
-    .uptime { color: #333; font-variant-numeric: tabular-nums; }
-    .off { color: #888; }
-    .err { color: #a00; }
-    .muted { color: #888; font-size: 12px; padding: 6px 0; }
-    .row { display: flex; gap: 6px; }
-    .row button { flex: 1; padding: 8px; cursor: pointer; }
+    html { padding: 6px; }
+    body { width: 370px; padding: 0 12px 12px; margin: 0; overflow: hidden;
+           border-radius: var(--panel-radius); box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+    .top { display: flex; align-items: center; gap: 8px; margin: 0 -12px 10px; padding: 10px 12px;
+           background: linear-gradient(135deg, var(--btn), var(--accent)); color: var(--btn-fg); }
+    .top img { width: 22px; height: 22px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.25)); }
+    h1 { font-size: 15px; margin: 0; flex: 1; letter-spacing: .02em; }
+    ul { margin: 0 0 10px; }
+    #list { max-height: 500px; overflow-y: auto; margin-bottom: 10px; scrollbar-width: thin; }
+    li { padding: 8px 6px; }
+    .island li { padding: 8px 10px; }
+    .avatar { width: 40px; height: 40px; }
+    .nick { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta { font-size: 12px; margin-top: 2px; }
+    .liveinfo { gap: 10px; margin-top: 2px; }
+    .muted { font-size: 12px; padding: 6px 0 0; }
+    .row { display: flex; gap: 8px; }
+    .row button { flex: 1; padding: 9px; }
   </style>
 </head>
 <body>
-  <h1>Эфиры</h1>
+  <div class="top"><img src="icon32.png" alt=""><h1>LiveRadar · эфиры</h1></div>
   <div id="list"></div>
   <div class="row">
-    <button id="check">Проверить</button>
+    <button id="check" class="primary">Проверить</button>
     <button id="openOptions">Настройки</button>
   </div>
   <div class="muted" id="status"></div>

@@ -1,0 +1,132 @@
+// Оформление LiveRadar: цвета панели, островка эфиров и кнопок.
+// Подключается первым в popup.html и options.html.
+(() => {
+  const api = globalThis.browser || globalThis.chrome;
+
+  const DEFAULT_THEME = {
+    panel: '#ffffff',   // фон панели
+    accent: '#e0182d',  // островок эфиров: шапка и рамка
+    island: '#fff4f5',  // островок эфиров: фон
+    button: '#e0182d',  // кнопки
+    radius: 12,         // скругление кнопок, px
+    panelRadius: 16,    // скругление панели, px
+  };
+
+  const THEME_PRESETS = {
+    'Радар':     { ...DEFAULT_THEME },
+    'Ночь':      { panel: '#16181d', accent: '#ff3b5c', island: '#2a1d24', button: '#ff3b5c', radius: 12, panelRadius: 16 },
+    'Twitch':    { panel: '#f7f5fc', accent: '#9146ff', island: '#efe6ff', button: '#9146ff', radius: 12, panelRadius: 16 },
+    'Kick':      { panel: '#0f1310', accent: '#53fc18', island: '#17261a', button: '#53fc18', radius: 12, panelRadius: 16 },
+    'Океан':     { panel: '#f2f8fc', accent: '#0a84c6', island: '#e1f1fb', button: '#0a84c6', radius: 18, panelRadius: 20 },
+    'Закат':     { panel: '#fffaf3', accent: '#ff6a1a', island: '#fff0e2', button: '#e8457c', radius: 18, panelRadius: 20 },
+    'Графит':    { panel: '#24272e', accent: '#ffb020', island: '#33302a', button: '#4c8dff', radius: 8, panelRadius: 10 },
+  };
+
+  const KEY = 'theme';
+  const CACHE = 'liveradar-theme';
+
+  function hexToRgb(h) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(h || ''));
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function lum(h) {
+    const c = hexToRgb(h) || [255, 255, 255];
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  }
+  function contrast(a, b) {
+    const x = lum(a), y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  }
+  const isDark = (h) => lum(h) < 0.2;
+  const onColor = (h) => (contrast(h, '#ffffff') >= contrast(h, '#111111') ? '#ffffff' : '#111111');
+  function mix(a, b, t) {
+    const x = hexToRgb(a) || [255, 255, 255], y = hexToRgb(b) || [0, 0, 0];
+    return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+  }
+
+  function normalize(t) {
+    const r = { ...DEFAULT_THEME };
+    if (t && typeof t === 'object') {
+      for (const k of ['panel', 'accent', 'island', 'button']) if (hexToRgb(t[k])) r[k] = t[k].toLowerCase();
+      const rad = Number(t.radius);
+      if (Number.isFinite(rad)) r.radius = Math.min(24, Math.max(0, Math.round(rad)));
+      const pr = Number(t.panelRadius);
+      if (Number.isFinite(pr)) r.panelRadius = Math.min(28, Math.max(0, Math.round(pr)));
+    }
+    return r;
+  }
+
+  function applyTheme(t) {
+    t = normalize(t);
+    const dark = isDark(t.panel);
+    const fg = dark ? '#e9eaee' : '#1d1f24';
+    const islandDark = isDark(t.island);
+    const islandFg = islandDark ? '#eceef2' : '#1d1f24';
+    const v = {
+      '--bg': t.panel,
+      '--fg': fg,
+      '--muted': dark ? '#9aa0ab' : '#6b7280',
+      '--line': dark ? mix(t.panel, '#ffffff', 0.12) : mix(t.panel, '#000000', 0.09),
+      '--card': dark ? mix(t.panel, '#ffffff', 0.06) : mix(t.panel, '#000000', 0.035),
+      '--input': dark ? mix(t.panel, '#ffffff', 0.08) : '#ffffff',
+      '--link': dark ? '#7fb4ff' : '#0b62c4',
+      '--accent': t.accent,
+      '--accent-fg': onColor(t.accent),
+      '--accent-soft': mix(t.accent, t.panel, 0.55),
+      '--island': t.island,
+      '--island-fg': islandFg,
+      '--island-muted': islandDark ? '#a7acb6' : '#5f6570',
+      '--island-line': mix(t.island, t.accent, 0.22),
+      '--island-link': contrast(t.accent, t.island) >= 3 ? t.accent : islandFg,
+      '--btn': t.button,
+      '--btn-fg': onColor(t.button),
+      '--btn-2': mix(t.button, t.accent, 0.5),
+      '--btn-outline': contrast(t.button, t.panel) >= 2.5 ? t.button : fg,
+      '--btn-ghost': mix(t.button, t.panel, 0.88),
+      '--radius': t.radius + 'px',
+      '--panel-radius': t.panelRadius + 'px',
+      '--frame': dark ? mix(t.panel, '#000000', 0.45) : mix(t.panel, t.accent, 0.16),
+      '--err': dark ? '#ff8080' : '#b00020',
+    };
+    const root = document.documentElement;
+    for (const [k, val] of Object.entries(v)) root.style.setProperty(k, val);
+    root.style.colorScheme = dark ? 'dark' : 'light';
+    return t;
+  }
+
+  async function loadTheme() {
+    try {
+      const got = globalThis.browser
+        ? await api.storage.local.get(KEY)
+        : await new Promise((res) => api.storage.local.get(KEY, res));
+      return normalize(got && got[KEY]);
+    } catch { return normalize(null); }
+  }
+
+  async function saveTheme(t) {
+    t = normalize(t);
+    try { localStorage.setItem(CACHE, JSON.stringify(t)); } catch {}
+    if (globalThis.browser) await api.storage.local.set({ [KEY]: t });
+    else await new Promise((res) => api.storage.local.set({ [KEY]: t }, res));
+    return t;
+  }
+
+  // Сразу — из кэша (без «мигания»), затем — из хранилища расширения.
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(CACHE) || 'null'); } catch {}
+  applyTheme(cached);
+  loadTheme().then((t) => {
+    applyTheme(t);
+    try { localStorage.setItem(CACHE, JSON.stringify(t)); } catch {}
+  });
+  try {
+    api.storage.onChanged.addListener((ch, area) => {
+      if (area === 'local' && ch[KEY]) applyTheme(ch[KEY].newValue);
+    });
+  } catch {}
+
+  Object.assign(globalThis, { DEFAULT_THEME, THEME_PRESETS, applyTheme, loadTheme, saveTheme, normalizeTheme: normalize });
+})();
