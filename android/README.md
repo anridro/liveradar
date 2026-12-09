@@ -4,10 +4,10 @@
 
 | Версия | Для кого | Скачать |
 |---|---|---|
-| **LiveRadar Lite** | YouTube, Twitch и Kick открываются у вас без проблем | [LiveRadar-Lite.apk](https://github.com/anridro/liveradar/releases/latest/download/LiveRadar-Lite.apk) |
-| **LiveRadar BIG** | То же + встроенный обход блокировок ByeDPI — если YouTube замедляет провайдер (например, в России) | [LiveRadar-BIG.apk](https://github.com/anridro/liveradar/releases/latest/download/LiveRadar-BIG.apk) |
+| **LiveRadar Lite** | YouTube, Twitch и Kick открываются у вас без проблем | [страница выпуска](https://github.com/anridro/liveradar/releases/latest) → LiveRadar-Lite-*.apk |
+| **LiveRadar BIG** | То же + встроенный обход блокировок ByeDPI — если YouTube замедляет провайдер (например, в России) | [страница выпуска](https://github.com/anridro/liveradar/releases/latest) → LiveRadar-BIG-*.apk |
 
-Это разные приложения: их можно поставить рядом. Lite обновляет ранее установленный LiveRadar 1.0.0 без потери каналов;
+На телефоне они называются «LiveRadar Lite 1.1.0» и «LiveRadar BIG 1.1.0» (с номером версии). Это разные приложения: их можно поставить рядом. Lite обновляет ранее установленный LiveRadar 1.0.0 без потери каналов;
 чтобы перенести каналы в BIG — экспортируйте их в Lite (⋮ → «Экспорт в файл») и импортируйте в BIG.
 
 Приложение и **виджет на рабочий стол**: кто сейчас в эфире на ваших каналах YouTube, Twitch и Kick.
@@ -28,7 +28,7 @@
 ## Установка
 
 1. На телефоне откройте страницу
-   **https://github.com/anridro/liveradar/releases/latest** и скачайте **LiveRadar-Lite.apk** или **LiveRadar-BIG.apk**.
+   **https://github.com/anridro/liveradar/releases/latest** и скачайте **LiveRadar-Lite-…apk** или **LiveRadar-BIG-…apk** (в имени — номер версии).
 2. Откройте скачанный файл. Android попросит разрешить установку из этого источника
    (браузера или «Файлов») — разрешите и нажмите «Установить».
 3. Запустите LiveRadar и разрешите уведомления.
