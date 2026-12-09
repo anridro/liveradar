@@ -30,6 +30,8 @@ POLL_MINUTES=${POLL_MINUTES:-5}
 NOTIFY_END=${NOTIFY_END:-true}
 KICK_CLIENT_ID=${KICK_CLIENT_ID:-}
 KICK_CLIENT_SECRET=${KICK_CLIENT_SECRET:-}
+LIVE_BOARD_MIN=${LIVE_BOARD_MIN:-2}      # табло «Сейчас в эфире» при N+ эфирах (0 — выключено)
+LIVE_BOARD_PIN=${LIVE_BOARD_PIN:-true}   # закреплять табло в чате
 DATA_DIR=${DATA_DIR:-"$SELF_DIR/data"}
 TMP_DIR=${TMP_DIR:-/tmp/liveradar}
 CURL_TIMEOUT=${CURL_TIMEOUT:-25}
@@ -356,38 +358,98 @@ check_all() {
     [ -n "$url" ] && check_one "$url"
   done < "$CHANNELS"
   date +%s > "$DATA_DIR/last_check"
+  update_boards
 }
 
 # ---------- Отчёты ----------
-list_text() { # $1 = live — только эфиры
-  now=$(date +%s); i=0; out=""
+list_text() { # $1 = live — только эфиры. Эфиры — по убыванию зрителей.
+  now=$(date +%s); i=0; : > "$TMP_DIR/rows_live"; : > "$TMP_DIR/rows_rest"
   while IFS= read -r url; do
     [ -z "$url" ] && continue
     i=$((i + 1)); h=$(hash "$url"); pf=$(platform_of "$url")
     name=$(cat "$STATE/$h.name" 2>/dev/null); [ -z "$name" ] && name=${url##*/}
+    if [ "$1" = live ]; then num=""; else num="$i. "; fi
     if [ -f "$STATE/$h.live" ]; then
       IFS="$US" read -r live vid st title viewers cat n thumb watch < "$STATE/$h.live"
       st_txt="🔴 <a href=\"$watch\">$(printf '%s' "${title:-эфир}" | html_esc)</a>"
-      [ -n "$st" ] && st_txt="$st_txt · ⏱ $(fmt_dur $((now - st)))"
       [ -n "$viewers" ] && st_txt="$st_txt · 👁 $viewers"
+      [ -n "$st" ] && st_txt="$st_txt · ⏱ $(fmt_dur $((now - st)))"
       [ -n "$cat" ] && st_txt="$st_txt · 🎮 $(printf '%s' "$cat" | html_esc)"
-    elif [ "$1" = live ]; then
+      key=$(printf '%s' "$viewers" | tr -cd '0-9'); [ -z "$key" ] && key=-1
+      printf '%s%s%s%s <b>%s</b>\036   %s\n' "$key" "$US" "$num" "$(pf_icon "$pf")" "$(printf '%s' "$name" | html_esc)" "$st_txt" >> "$TMP_DIR/rows_live"
       continue
-    elif [ -f "$STATE/$h.err" ]; then
-      st_txt="⚠️ $(html_esc < "$STATE/$h.err")"
-    elif [ -f "$STATE/$h.name" ]; then
-      st_txt="⚪ не в эфире"
-    else
-      st_txt="… ещё не проверялся"
     fi
-    if [ "$1" = live ]; then num=""; else num="$i. "; fi
-    out="$out$num$(pf_icon "$pf") <b>$(printf '%s' "$name" | html_esc)</b>
-   $st_txt
-"
+    [ "$1" = live ] && continue
+    if [ -f "$STATE/$h.err" ]; then st_txt="⚠️ $(html_esc < "$STATE/$h.err")"
+    elif [ -f "$STATE/$h.name" ]; then st_txt="⚪ не в эфире"
+    else st_txt="… ещё не проверялся"; fi
+    printf '%s%s <b>%s</b>\n   %s\n' "$num" "$(pf_icon "$pf")" "$(printf '%s' "$name" | html_esc)" "$st_txt" >> "$TMP_DIR/rows_rest"
   done < "$CHANNELS"
-  if [ ! -s "$CHANNELS" ]; then echo "Список каналов пуст. Добавьте: /add ссылка"
-  elif [ -z "$out" ]; then echo "Сейчас никто не в эфире."
-  else printf '%s' "$out"; fi
+  nlive=$(grep -c . "$TMP_DIR/rows_live")
+  if [ ! -s "$CHANNELS" ]; then echo "Список каналов пуст. Добавьте: /add ссылка"; return; fi
+  if [ "$1" = live ] && [ "$nlive" -eq 0 ]; then echo "Сейчас никто не в эфире."; return; fi
+  if [ "$nlive" -gt 0 ]; then
+    [ "$1" != board ] && printf '🔴 <b>В эфире: %s</b>%s\n' "$nlive" "$([ "$1" = live ] && echo ' (по зрителям)')"
+    sort -t "$US" -k1,1nr "$TMP_DIR/rows_live" | cut -d "$US" -f2- | tr '\036' '\n'
+  fi
+  if [ "$1" != live ] && [ "$1" != board ] && [ -s "$TMP_DIR/rows_rest" ]; then
+    [ "$nlive" -gt 0 ] && echo
+    printf '<b>Остальные: %s</b>\n' "$(grep -c '^[0-9]*\.\{0,1\} \{0,1\}[^ ]' "$TMP_DIR/rows_rest" | head -1)"
+    cat "$TMP_DIR/rows_rest"
+  fi
+}
+
+live_count() {
+  c=0
+  while IFS= read -r url; do
+    [ -n "$url" ] && [ -f "$STATE/$(hash "$url").live" ] && c=$((c + 1))
+  done < "$CHANNELS"
+  echo "$c"
+}
+
+# ---------- Табло «Сейчас в эфире» ----------
+board_text() {
+  printf '📡 <b>Сейчас в эфире: %s</b>\n<i>обновлено в %s · каждые %s мин.</i>\n\n' "$1" "$(date +%H:%M)" "$POLL_MINUTES"
+  i_save=$i; list_text board | sed 's/^[0-9]*\. //' | head -c 3700; i=$i_save
+}
+
+board_remove() { # chat message_id
+  [ "$LIVE_BOARD_PIN" = true ] && curl -s --max-time 20 "$TG/unpinChatMessage" --data-urlencode "chat_id=$1" --data-urlencode "message_id=$2" >/dev/null
+  ok=$(curl -s --max-time 20 "$TG/deleteMessage" --data-urlencode "chat_id=$1" --data-urlencode "message_id=$2" | jq -r '.ok' 2>/dev/null)
+  if [ "$ok" != true ]; then
+    curl -s --max-time 20 "$TG/editMessageText" --data-urlencode "chat_id=$1" --data-urlencode "message_id=$2" \
+      --data-urlencode parse_mode=HTML --data-urlencode "text=📡 <b>Табло эфиров</b>
+<i>сейчас в эфире меньше $LIVE_BOARD_MIN каналов</i>" >/dev/null
+  fi
+}
+
+update_boards() { # [force]
+  tg_ready || return 0
+  [ "${LIVE_BOARD_MIN:-0}" -gt 0 ] 2>/dev/null || return 0
+  n=$(live_count)
+  for chat in $(echo "$TELEGRAM_CHAT_ID" | tr ',' ' '); do
+    bf="$DATA_DIR/board_$chat"; mid=$(cat "$bf" 2>/dev/null)
+    if [ "$n" -ge "$LIVE_BOARD_MIN" ]; then
+      text=$(board_text "$n")
+      if [ -n "$mid" ] && [ "$1" != force ]; then
+        r=$(curl -s --max-time 20 "$TG/editMessageText" --data-urlencode "chat_id=$chat" --data-urlencode "message_id=$mid" \
+          --data-urlencode "text=$text" --data-urlencode parse_mode=HTML --data-urlencode disable_web_page_preview=true)
+        [ "$(printf '%s' "$r" | jq -r '.ok' 2>/dev/null)" = true ] && continue
+        printf '%s' "$r" | grep -qi 'not modified' && continue
+      fi
+      [ -n "$mid" ] && board_remove "$chat" "$mid"
+      r=$(curl -s --max-time 20 "$TG/sendMessage" --data-urlencode "chat_id=$chat" --data-urlencode "text=$text" \
+        --data-urlencode parse_mode=HTML --data-urlencode disable_web_page_preview=true --data-urlencode disable_notification=true)
+      new=$(printf '%s' "$r" | jq -r '.result.message_id // empty' 2>/dev/null)
+      if [ -n "$new" ]; then
+        echo "$new" > "$bf"
+        [ "$LIVE_BOARD_PIN" = true ] && curl -s --max-time 20 "$TG/pinChatMessage" --data-urlencode "chat_id=$chat" \
+          --data-urlencode "message_id=$new" --data-urlencode disable_notification=true >/dev/null
+      else log "Табло: $(printf '%s' "$r" | jq -r '.description // "нет ответа"' 2>/dev/null)"; fi
+    elif [ -n "$mid" ]; then
+      board_remove "$chat" "$mid"; rm -f "$bf"
+    fi
+  done
 }
 
 del_channel() { # номер или ссылка
@@ -413,6 +475,7 @@ HELP='<b>LiveRadar (роутер)</b> — YouTube 🟥 · Twitch 🟪 · Kick �
 /check — проверить сейчас
 /interval N — интервал проверки, мин
 /export — список каналов файлом
+/board — перевыложить табло «Сейчас в эфире» внизу чата
 Пришлите .txt-файл — каналы из него будут добавлены.'
 
 # ---------- Команды бота ----------
@@ -451,6 +514,11 @@ $(printf '%s' "$res" | html_esc)"
       check_all ;;
     /del|/remove) tg_send "$chat" "$(del_channel "$(echo "$arg" | awk '{print $1}')" | html_esc)" ;;
     /check) tg_send "$chat" "Проверяю…"; check_all; tg_send_long "$chat" "$(list_text live)" ;;
+    /board)
+      n=$(live_count)
+      if [ "${LIVE_BOARD_MIN:-0}" -le 0 ]; then tg_send "$chat" "Табло выключено (LIVE_BOARD_MIN=0)."
+      elif [ "$n" -lt "$LIVE_BOARD_MIN" ]; then tg_send "$chat" "Табло появляется, когда в эфире от $LIVE_BOARD_MIN каналов. Сейчас: $n."
+      else update_boards force; fi ;;
     /interval)
       n=$(echo "$arg" | awk '{print $1}')
       if printf '%s' "$n" | grep -Eq '^[0-9]+$' && [ "$n" -ge 1 ] && [ "$n" -le 60 ]; then
@@ -496,7 +564,7 @@ run() {
   elif [ -z "$TELEGRAM_CHAT_ID" ]; then log "TELEGRAM_CHAT_ID не задан — напишите боту /start, он пришлёт ваш chat_id"; fi
   if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
     curl -s --max-time 20 "$TG/deleteWebhook" >/dev/null
-    curl -s --max-time 20 "$TG/setMyCommands" --data-urlencode 'commands=[{"command":"live","description":"Кто сейчас в эфире"},{"command":"list","description":"Все каналы"},{"command":"add","description":"Добавить каналы"},{"command":"del","description":"Удалить канал"},{"command":"check","description":"Проверить сейчас"},{"command":"interval","description":"Интервал проверки"},{"command":"export","description":"Выгрузить список"},{"command":"help","description":"Справка"}]' >/dev/null
+    curl -s --max-time 20 "$TG/setMyCommands" --data-urlencode 'commands=[{"command":"live","description":"Кто сейчас в эфире"},{"command":"list","description":"Все каналы"},{"command":"add","description":"Добавить каналы"},{"command":"del","description":"Удалить канал"},{"command":"check","description":"Проверить сейчас"},{"command":"interval","description":"Интервал проверки"},{"command":"export","description":"Выгрузить список"},{"command":"board","description":"Табло «Сейчас в эфире»"},{"command":"help","description":"Справка"}]' >/dev/null
   fi
   NEXT_CHECK=0
   while true; do

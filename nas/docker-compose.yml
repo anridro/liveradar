@@ -20,6 +20,8 @@ services:
       WEB_PASSWORD: ""         # пароль на веб-страницу (логин любой); пусто — без пароля
       POLL_MINUTES: "5"        # интервал по умолчанию (потом меняется в веб-интерфейсе или /interval)
       NOTIFY_END: "true"       # сообщать, когда эфир закончился
+      LIVE_BOARD_MIN: "2"      # табло «Сейчас в эфире» при 2+ эфирах (0 — выключить)
+      LIVE_BOARD_PIN: "true"   # закреплять табло в чате
       KICK_CLIENT_ID: ""       # нужны, только если Kick блокирует запросы с NAS (см. README)
       KICK_CLIENT_SECRET: ""
       TZ: "Asia/Tashkent"

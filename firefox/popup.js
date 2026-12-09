@@ -6,7 +6,6 @@ async function render() {
   }
   const { channels, lastResults, pollMinutes } = state;
   renderList($('#list'), channels, lastResults, {
-    sortLiveFirst: true,
     emptyText: 'Нет каналов. Откройте настройки.',
   });
   const live = channels.filter((c) => lastResults[c.key]?.live).length;

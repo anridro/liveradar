@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LiveRadar",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "LiveRadar — уведомления о прямых эфирах на выбранных каналах YouTube, Twitch и Kick",
   "browser_specific_settings": {
     "gecko": {

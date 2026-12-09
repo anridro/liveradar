@@ -29,6 +29,18 @@
     .pf { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 5px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; color: #fff; }
     .pf-youtube { background: #cc0000; } .pf-twitch { background: #9146ff; } .pf-kick { background: #53fc18; color: #000; }
     .category { color: #666; }
+    .island { border: 2px solid #cc0000; border-radius: 10px; background: #fff5f5; margin: 0 0 12px; overflow: hidden; }
+    .island.empty { border: 1px dashed #ccc; background: #fafafa; }
+    .island-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: #cc0000; color: #fff; font-weight: 700; }
+    .island.empty .island-head { background: none; color: #888; font-weight: 400; font-size: 12px; }
+    .island-count { background: #fff; color: #cc0000; border-radius: 10px; padding: 0 7px; font-size: 12px; line-height: 18px; }
+    .island-sort { margin-left: auto; font-weight: 400; font-size: 11px; opacity: .85; }
+    .island ul { margin: 0; }
+    .island li { background: transparent; border-bottom: 1px solid #f3d0d0; }
+    .island li:last-child { border-bottom: none; }
+    .island li .meta a { font-weight: 600; }
+    .rest-title { font-size: 12px; color: #888; margin: 4px 2px 2px; text-transform: uppercase; letter-spacing: .03em; }
+    ul.rest li.live { background: none; }
     .viewers { color: #c00; font-weight: 600; }
     .uptime { color: #333; font-variant-numeric: tabular-nums; }
     .err { color: #a00; }
@@ -77,7 +89,7 @@
   <div class="muted" id="ioStatus"></div>
 
   <h2>Отслеживаемые каналы <span id="count"></span></h2>
-  <ul id="list"></ul>
+  <div id="list"></div>
 
   <h2>Интервал проверки</h2>
   <div class="row">

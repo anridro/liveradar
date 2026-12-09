@@ -52,6 +52,9 @@ const ENV = {
   defaultPoll: Number(process.env.POLL_MINUTES) || 5,
   kickClientId: (process.env.KICK_CLIENT_ID || '').trim(),
   kickClientSecret: (process.env.KICK_CLIENT_SECRET || '').trim(),
+  // Табло «Сейчас в эфире»: одно сообщение, которое бот обновляет после каждой проверки.
+  boardMin: process.env.LIVE_BOARD_MIN === undefined || process.env.LIVE_BOARD_MIN === '' ? 2 : Math.max(0, Number(process.env.LIVE_BOARD_MIN) || 0),
+  boardPin: !/^(0|false|no)$/i.test(process.env.LIVE_BOARD_PIN || 'true'),
 };
 
 const STATE_FILE = path.join(ENV.dataDir, 'state.json');
@@ -456,7 +459,71 @@ async function doCheckAll() {
   };
   await Promise.all(Array.from({ length: CHECK_CONCURRENCY }, worker));
   state.lastCheckAt = Date.now();
+  await updateBoards();
   await saveState();
+}
+
+// ---------- Табло «Сейчас в эфире» ----------
+function boardText() {
+  const now = Date.now();
+  const lines = listText(true).split('\n\n').slice(1).join('\n\n').split('\n');
+  const n = state.channels.filter((c) => state.results[c.key]?.live).length;
+  const head = `📡 <b>Сейчас в эфире: ${n}</b>\n<i>обновлено в ${formatTime(now)} · каждые ${state.pollMinutes} мин.</i>\n\n`;
+  let body = lines.join('\n');
+  // Сообщение Telegram — до 4096 символов: лишние эфиры сворачиваем.
+  while ((head + body).length > 3900 && lines.length > 2) {
+    lines.splice(-2, 2);
+    const shown = lines.filter((l) => !l.startsWith('   ')).length;
+    body = lines.join('\n') + `\n… и ещё ${n - shown}`;
+  }
+  return head + body;
+}
+
+async function removeBoard(chat_id, b) {
+  if (ENV.boardPin) await tg('unpinChatMessage', { chat_id, message_id: b.messageId }).catch(() => {});
+  try { await tg('deleteMessage', { chat_id, message_id: b.messageId }); }
+  catch {
+    await tg('editMessageText', {
+      chat_id, message_id: b.messageId, parse_mode: 'HTML',
+      text: `📡 <b>Табло эфиров</b>\n<i>сейчас в эфире меньше ${ENV.boardMin} каналов</i>`,
+    }).catch(() => {});
+  }
+}
+
+async function postBoard(chat_id, text) {
+  const m = await tg('sendMessage', { chat_id, text, parse_mode: 'HTML', disable_web_page_preview: true, disable_notification: true });
+  state.boards[chat_id] = { messageId: m.message_id, createdAt: Date.now() };
+  if (ENV.boardPin) await tg('pinChatMessage', { chat_id, message_id: m.message_id, disable_notification: true }).catch(() => {});
+}
+
+async function updateBoards(force = false) {
+  if (!TG || !ENV.boardMin || !ENV.chatIds.length) return;
+  state.boards = state.boards || {};
+  const n = state.channels.filter((c) => state.results[c.key]?.live).length;
+  for (const chat_id of ENV.chatIds) {
+    const b = state.boards[chat_id];
+    try {
+      if (n >= ENV.boardMin) {
+        const text = boardText();
+        if (b?.messageId && !force) {
+          try {
+            await tg('editMessageText', { chat_id, message_id: b.messageId, text, parse_mode: 'HTML', disable_web_page_preview: true });
+            continue;
+          } catch (e) {
+            if (/not modified/i.test(e.message)) continue;
+            // сообщение удалили вручную или его нельзя изменить — пришлём новое
+          }
+        }
+        if (b?.messageId) await removeBoard(chat_id, b);
+        await postBoard(chat_id, text);
+      } else if (b?.messageId) {
+        await removeBoard(chat_id, b);
+        delete state.boards[chat_id];
+      }
+    } catch (e) {
+      log('Табло эфиров:', e.message);
+    }
+  }
 }
 
 let checkPromise = null, rerun = false;
@@ -521,28 +588,49 @@ const HELP = [
   '/check — проверить сейчас',
   '/interval N — интервал проверки, мин',
   '/export — выгрузить список в .txt',
+  '/board — перевыложить табло «Сейчас в эфире» внизу чата',
   'Пришлите .txt-файл — каналы из него будут добавлены.',
 ].join('\n');
 
+function viewersNum(v) {
+  if (v == null || v === '') return -1;
+  let s = String(v).toLowerCase().replace(/[\s  ]/g, '');
+  let mult = 1;
+  if (/млрд|b$/.test(s)) mult = 1e9; else if (/млн|m$/.test(s)) mult = 1e6; else if (/тыс|k$/.test(s)) mult = 1e3;
+  s = s.replace(/[^\d.,]/g, '');
+  s = mult > 1 ? s.replace(',', '.') : s.replace(/[.,]/g, '');
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n * mult : -1;
+}
+
+// /live — только эфиры по убыванию зрителей; /list — сначала эфиры (по зрителям), потом остальные.
+// Номера в /list — порядковые номера в списке каналов (по ним работает /del).
 function listText(onlyLive) {
   const now = Date.now();
-  const rows = [];
-  state.channels.forEach((ch, idx) => {
-    const r = state.results[ch.key] || {};
-    if (onlyLive && !r.live) return;
+  if (!state.channels.length) return 'Список каналов пуст. Добавьте: /add @nick';
+  const all = state.channels.map((ch, idx) => ({ ch, idx, r: state.results[ch.key] || {} }));
+  const live = all.filter((x) => x.r.live).sort((a, b) =>
+    (viewersNum(b.r.viewers) - viewersNum(a.r.viewers)) || ((a.r.startedAt || Infinity) - (b.r.startedAt || Infinity)));
+  const rest = all.filter((x) => !x.r.live);
+  const row = ({ ch, idx, r }, numbered) => {
     let st;
     if (r.live) {
       st = `🔴 <a href="${esc(r.url)}">${esc(r.title || 'эфир')}</a>`;
-      if (r.startedAt) st += ` · ⏱ ${formatDuration(now - r.startedAt)}`;
       if (r.viewers) st += ` · 👁 ${esc(r.viewers)}`;
+      if (r.startedAt) st += ` · ⏱ ${formatDuration(now - r.startedAt)}`;
       if (r.category) st += ` · 🎮 ${esc(r.category)}`;
     } else if (r.error) st = `⚠️ ${esc(r.error)}`;
     else st = r.checkedAt ? '⚪ не в эфире' : '… ещё не проверялся';
-    rows.push(`${onlyLive ? '' : `${idx + 1}. `}${pfIcon(ch)} <b>${esc(nameOf(ch, r))}</b>\n   ${st}`);
-  });
-  if (!state.channels.length) return 'Список каналов пуст. Добавьте: /add @nick';
-  if (!rows.length) return onlyLive ? 'Сейчас никто не в эфире.' : 'Пусто.';
-  return rows.join('\n');
+    return `${numbered ? `${idx + 1}. ` : ''}${pfIcon(ch)} <b>${esc(nameOf(ch, r))}</b>\n   ${st}`;
+  };
+  if (onlyLive) {
+    if (!live.length) return 'Сейчас никто не в эфире.';
+    return `🔴 <b>В эфире: ${live.length}</b> (по зрителям)\n\n` + live.map((x) => row(x, false)).join('\n');
+  }
+  const parts = [];
+  if (live.length) parts.push(`🔴 <b>В эфире: ${live.length}</b>\n` + live.map((x) => row(x, true)).join('\n'));
+  if (rest.length) parts.push(`<b>Остальные: ${rest.length}</b>\n` + rest.map((x) => row(x, true)).join('\n'));
+  return parts.join('\n\n');
 }
 
 async function reply(chat_id, text, extra = {}) {
@@ -609,6 +697,15 @@ async function handleUpdate(u) {
       await removeChannel(ch.key);
       return reply(chatId, `Удалён: ${esc(nameOf(ch, state.results[ch.key]))}`);
     }
+    case '/board': {
+      // Перевыложить табло внизу чата (удобно, если его «унесло» другими сообщениями)
+      const n = state.channels.filter((c) => state.results[c.key]?.live).length;
+      if (!ENV.boardMin) return reply(chatId, 'Табло выключено (LIVE_BOARD_MIN=0).');
+      if (n < ENV.boardMin) return reply(chatId, `Табло появляется, когда в эфире от ${ENV.boardMin} каналов. Сейчас: ${n}.`);
+      await updateBoards(true);
+      await saveState();
+      return;
+    }
     case '/check':
       await reply(chatId, 'Проверяю…');
       await checkAll();
@@ -647,6 +744,7 @@ async function pollTelegram() {
         { command: 'check', description: 'Проверить сейчас' },
         { command: 'interval', description: 'Интервал проверки' },
         { command: 'export', description: 'Выгрузить список' },
+        { command: 'board', description: 'Табло «Сейчас в эфире»' },
         { command: 'help', description: 'Справка' },
       ],
     });
@@ -785,4 +883,4 @@ if (require.main === module) {
   process.on('SIGINT', stop);
 }
 
-module.exports = { handleUpdate, checkChannel, ENV, normalizeChannelInput, splitInput, parseChannelPage, parseImport, formatDuration, listText, state };
+module.exports = { updateBoards, handleUpdate, checkChannel, ENV, normalizeChannelInput, splitInput, parseChannelPage, parseImport, formatDuration, listText, state };

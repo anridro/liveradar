@@ -28,11 +28,21 @@
     .meta a { color: #3a8ee6; text-decoration: none; }
     .liveinfo { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 3px; }
     .viewers { color: var(--accent); font-weight: 600; }
+    .island { border: 2px solid var(--accent); border-radius: 10px; background: var(--live); margin: 4px 0 14px; overflow: hidden; }
+    .island.empty { border: 1px dashed var(--line); background: transparent; }
+    .island-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--accent); color: #fff; font-weight: 700; }
+    .island.empty .island-head { background: none; color: var(--muted); font-weight: 400; font-size: 13px; }
+    .island-count { background: #fff; color: var(--accent); border-radius: 10px; padding: 0 8px; font-size: 12px; line-height: 18px; }
+    .island-sort { margin-left: auto; font-weight: 400; font-size: 12px; opacity: .85; }
+    .island li { background: transparent !important; }
+    .island li:last-child { border-bottom: none; }
+    .island .meta a { font-weight: 600; }
+    .rest-title { font-size: 12px; color: var(--muted); margin: 6px 2px 2px; text-transform: uppercase; letter-spacing: .03em; }
     .pf { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 5px; border-radius: 3px; margin-right: 6px; vertical-align: 2px; color: #fff; }
     .pf-youtube { background: #cc0000; } .pf-twitch { background: #9146ff; } .pf-kick { background: #53fc18; color: #000; }
     .category { color: var(--muted); }
     .uptime { font-variant-numeric: tabular-nums; }
-    .err { color: #d33; } .off { color: var(--muted); }
+    .err { color: #d33; display: block; font-size: 12px; } .off { color: var(--muted); }
     .del { border: none; color: var(--accent); font-size: 16px; align-self: center; padding: 4px 8px; }
     label.inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
     #tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -48,7 +58,7 @@
     <button data-filter="live">В эфире</button>
     <button id="checkNow" style="margin-left:auto">Проверить сейчас</button>
   </div>
-  <ul id="list"></ul>
+  <div id="list"></div>
 
   <h2>Добавить каналы</h2>
   <div class="muted">По одной ссылке в строке (можно через пробел/запятую). YouTube: @ник или ссылка; Twitch: twitch.tv/ник или twitch:ник; Kick: kick.com/ник или kick:ник. Всё после # — комментарий.</div>
@@ -127,16 +137,44 @@ function render() {
   $('#summary').textContent = sum.join(' · ');
   if (!intervalTouched) $('#interval').value = S.pollMinutes;
 
-  const list = $('#list');
-  list.innerHTML = '';
-  const items = [...channels]
-    .sort((a, b) => (results[b.key]?.live ? 1 : 0) - (results[a.key]?.live ? 1 : 0))
-    .filter((c) => filter === 'all' || results[c.key]?.live);
-  if (!items.length) {
-    list.appendChild(el('li', 'muted', channels.length ? 'Сейчас никто не в эфире.' : 'Пока никого не добавили.'));
-    return;
+  const box = $('#list');
+  box.innerHTML = '';
+  if (!channels.length) { box.appendChild(el('div', 'muted', 'Пока никого не добавили.')); return; }
+  const live = channels.filter((c) => results[c.key]?.live).sort((a, b) => {
+    const d = viewersNum(results[b.key].viewers) - viewersNum(results[a.key].viewers);
+    return d || ((results[a.key].startedAt || Infinity) - (results[b.key].startedAt || Infinity));
+  });
+  const rest = channels.filter((c) => !results[c.key]?.live);
+
+  const island = el('section', 'island' + (live.length ? '' : ' empty'));
+  const head = el('div', 'island-head');
+  head.appendChild(el('span', null, live.length ? '🔴 В эфире' : 'Сейчас никто не в эфире'));
+  if (live.length) head.appendChild(el('span', 'island-count', String(live.length)));
+  if (live.length > 1) head.appendChild(el('span', 'island-sort', 'по зрителям ↓'));
+  island.appendChild(head);
+  if (live.length) { const ul = el('ul'); live.forEach((ch) => ul.appendChild(item(ch))); island.appendChild(ul); }
+  box.appendChild(island);
+
+  if (filter === 'all' && rest.length) {
+    box.appendChild(el('div', 'rest-title', `Остальные каналы · ${rest.length}`));
+    const ul = el('ul'); rest.forEach((ch) => ul.appendChild(item(ch))); box.appendChild(ul);
   }
-  for (const ch of items) {
+  tick();
+}
+
+function viewersNum(v) {
+  if (v == null || v === '') return -1;
+  let s = String(v).toLowerCase().replace(/[\s\u00a0\u202f]/g, '');
+  let mult = 1;
+  if (/млрд|b$/.test(s)) mult = 1e9; else if (/млн|m$/.test(s)) mult = 1e6; else if (/тыс|k$/.test(s)) mult = 1e3;
+  s = s.replace(/[^\d.,]/g, '');
+  s = mult > 1 ? s.replace(',', '.') : s.replace(/[.,]/g, '');
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n * mult : -1;
+}
+
+function item(ch) {
+    const { results } = S;
     const r = results[ch.key] || {};
     const li = el('li'); if (r.live) li.classList.add('live');
     const img = el('img', 'avatar'); img.referrerPolicy = 'no-referrer'; img.alt = '';
@@ -177,9 +215,7 @@ function render() {
       refresh();
     };
     li.appendChild(del);
-    list.appendChild(li);
-  }
-  tick();
+    return li;
 }
 
 async function refresh() {
