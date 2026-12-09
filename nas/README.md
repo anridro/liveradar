@@ -13,6 +13,21 @@
 > **Нет NAS?** Запуск на компьютере с Windows, Raspberry Pi, роутере или Android-телефоне —
 > в [STANDALONE.md](STANDALONE.md).
 
+
+## Выберите свой NAS
+
+| NAS | Инструкция |
+|---|---|
+| **TerraMaster** (TOS 5 / 6 / 7) | [terramaster/README.md](terramaster/README.md) — одна вставка настроек в Docker Manager / Container Manager / Portainer |
+| **Synology** (DSM 7.2+) | [synology/README.md](synology/README.md) — одна вставка настроек в Container Manager; есть способ без Docker |
+| Другой NAS с Docker (QNAP, Asustor, UGREEN, Unraid, TrueNAS…) | подойдёт [synology/docker-compose.yml](synology/docker-compose.yml) — поменяйте путь к папке данных |
+| Нет NAS | [STANDALONE.md](STANDALONE.md) — компьютер, Raspberry Pi, Android · [роутер](../router/README.md) |
+
+В этих вариантах программа **сама скачивается с GitHub** при запуске контейнера — копировать файлы на NAS
+не нужно, а обновление — это просто перезапуск контейнера.
+
+Ниже — **универсальный ручной способ** (файлы программы копируются на NAS вручную, без автообновления).
+
 ## 1. Создайте бота
 
 1. В Telegram откройте **@BotFather** → `/newbot` → придумайте имя и логин бота.

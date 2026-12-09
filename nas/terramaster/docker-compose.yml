@@ -1,0 +1,41 @@
+# LiveRadar для TerraMaster (TOS 5 / 6 / 7)
+# Вставьте этот текст в Docker Manager / Container Manager → Проекты (или в Portainer → Stacks) и впишите токен бота.
+# Программа сама скачивается с GitHub при каждом запуске контейнера (и так же обновляется).
+# Без доступа к GitHub запускается последняя скачанная копия.
+
+services:
+  liveradar:
+    image: node:22-alpine
+    container_name: liveradar
+    restart: unless-stopped
+    ports:
+      - "8095:8090"                      # веб-страница: http://IP-NAS:8095 (левое число можно поменять)
+    volumes:
+      - /Volume1/docker/liveradar/data:/data   # список каналов и копия программы
+    environment:
+      TELEGRAM_BOT_TOKEN: "ВСТАВЬТЕ_ТОКЕН_ОТ_BOTFATHER"
+      TELEGRAM_CHAT_ID: ""               # ваш chat_id (бот пришлёт его на /start); несколько — через запятую
+      WEB_PASSWORD: ""                   # пароль веб-страницы (логин любой); пусто — без пароля
+      POLL_MINUTES: "5"                  # интервал проверки при первом запуске, минут
+      NOTIFY_END: "true"                 # сообщать об окончании эфира
+      KICK_CLIENT_ID: ""                 # ключ Kick — только если Kick пишет «доступ закрыт»
+      KICK_CLIENT_SECRET: ""
+      TZ: "Asia/Tashkent"
+      DATA_DIR: "/data"
+      LIVERADAR_SOURCE: "https://raw.githubusercontent.com/anridro/liveradar/main/nas/app"
+    command:
+      - sh
+      - -c
+      - |
+        cd /data && mkdir -p app
+        for f in server.js platforms.js index.html; do
+          if wget -q -T 30 -O "app/$$f.new" "$$LIVERADAR_SOURCE/$$f" && [ -s "app/$$f.new" ]; then mv "app/$$f.new" "app/$$f"
+          else rm -f "app/$$f.new"; echo "LiveRadar: не удалось скачать $$f — использую сохранённую копию"; fi
+        done
+        [ -f app/server.js ] || { echo "LiveRadar: нет файлов программы и нет доступа к GitHub"; exit 1; }
+        exec node app/server.js
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
+      interval: 1m
+      timeout: 5s
+      retries: 3

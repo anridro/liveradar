@@ -166,7 +166,12 @@ Firefox спрашивает отдельное разрешение на дос
 > Android-телефоне — пошагово в [nas/STANDALONE.md](nas/STANDALONE.md).
 > Для **роутера** есть отдельная лёгкая версия — [router/README.md](router/README.md).
 
-Коротко:
+Готовые инструкции под конкретный NAS (установка одной вставкой настроек, программа обновляется сама):
+
+- **TerraMaster** → [nas/terramaster/README.md](nas/terramaster/README.md)
+- **Synology** → [nas/synology/README.md](nas/synology/README.md)
+
+Универсальный ручной способ коротко:
 
 1. Создайте бота у [@BotFather](https://t.me/BotFather) → получите токен.
 2. Скопируйте папку `nas/app` на NAS (например, в общую папку `docker/liveradar/app`).

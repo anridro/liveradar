@@ -10,7 +10,7 @@
 | Папка | Что это | Где работает |
 |---|---|---|
 | [`extension/`](extension/) | Расширение для браузеров на движке Chromium (Google Chrome, Microsoft Edge, Яндекс Браузер, Opera, Opera GX, Vivaldi, Brave и другие) | В браузере на компьютере |
-| [`firefox/`](firefox/) | То же расширение для Mozilla Firefox (Firefox, Firefox ESR, Developer Edition, Nightly и браузеры на его основе: Waterfox, LibreWolf, Floorp, Zen) | В браузере на компьютере |
+| [`firefox/`](firefox/) | То же расширение для Mozilla Firefox (Firefox, Firefox ESR, Developer Edition, Nightly и браузеры на его основе: Waterfox, LibreWolf, Floorp, Zen) | В Firefox на компьютере |
 | [`nas/`](nas/) | Сервер в Docker + Telegram-бот + веб-страница | На NAS, компьютере с Windows, Raspberry Pi или Android-телефоне — уведомления на телефон ([без NAS](nas/STANDALONE.md)) |
 | [`router/`](router/) | Лёгкая версия для роутера: shell-скрипт + Telegram-бот | На роутере с Entware или OpenWrt (Keenetic, ASUS Merlin, OpenWrt) |
 
@@ -44,7 +44,9 @@
 
 ## Сервер на NAS (Docker + Telegram)
 
-Подробная инструкция лежит в [`nas/README.md`](nas/README.md). Коротко:
+Готовые инструкции: **[TerraMaster](nas/terramaster/README.md)** · **[Synology](nas/synology/README.md)** —
+установка одной вставкой настроек, программа сама скачивается и обновляется с GitHub.
+Универсальный ручной способ — в [`nas/README.md`](nas/README.md). Коротко:
 
 1. Создайте бота у [@BotFather](https://t.me/BotFather) и получите токен.
 2. Скопируйте папку `nas/app` на NAS.
