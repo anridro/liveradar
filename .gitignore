@@ -1,4 +1,9 @@
 nas/data/
+nas/app/data/
+nas/app/config.env
+router/config.env
+router/data/
+config.env
 *.zip
 node_modules/
 .DS_Store
