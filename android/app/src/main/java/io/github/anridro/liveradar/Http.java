@@ -17,6 +17,9 @@ public final class Http {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
     static final int TIMEOUT = 20000;
 
+    /** Прокси на время проверки (обход блокировок); null — напрямую. */
+    public static volatile java.net.Proxy proxy;
+
     public static class StatusException extends IOException {
         public final int code;
         public StatusException(int code) {
@@ -38,11 +41,17 @@ public final class Http {
     }
 
     static byte[] request(String method, String url, Map<String, String> headers, byte[] body) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        return requestVia(proxy, method, url, headers, body, TIMEOUT);
+    }
+
+    static byte[] requestVia(java.net.Proxy via, String method, String url, Map<String, String> headers, byte[] body,
+                             int timeout) throws IOException {
+        URL u = new URL(url);
+        HttpURLConnection c = (HttpURLConnection) (via != null ? u.openConnection(via) : u.openConnection());
         try {
             c.setRequestMethod(method);
-            c.setConnectTimeout(TIMEOUT);
-            c.setReadTimeout(TIMEOUT);
+            c.setConnectTimeout(timeout);
+            c.setReadTimeout(timeout);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8");

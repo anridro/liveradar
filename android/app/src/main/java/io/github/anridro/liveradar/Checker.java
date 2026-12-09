@@ -60,6 +60,7 @@ public final class Checker {
             r.channelTitle = prev.channelTitle;
             r.notifiedVideoId = prev.notifiedVideoId;
             r.error = Util.errorText(e);
+            r.netError = Bypass.isNetworkError(e);
             r.checkedAt = System.currentTimeMillis();
             return r;
         }
@@ -74,21 +75,19 @@ public final class Checker {
             try {
                 List<Channel> channels = Store.channels(c);
                 final Map<String, Result> prev = Store.results(c);
-                ExecutorService pool = Executors.newFixedThreadPool(4);
-                List<Future<Result>> fut = new ArrayList<>();
-                for (final Channel ch : channels) {
-                    fut.add(pool.submit((Callable<Result>) () -> checkOne(c, ch, prev.get(ch.key))));
-                }
-                Map<String, Result> fresh = new HashMap<>();
-                for (int i = 0; i < channels.size(); i++) {
-                    try {
-                        fresh.put(channels.get(i).key, fut.get(i).get(90, TimeUnit.SECONDS));
-                    } catch (Exception e) {
-                        Result r = prev.get(channels.get(i).key);
-                        if (r != null) fresh.put(channels.get(i).key, r);
+                Map<String, Result> fresh;
+                try (Bypass.Session bypass = Bypass.open(c)) {
+                    fresh = runAll(c, channels, prev);
+                    // Сетевые ошибки напрямую — возможно, блокировка: включаем обход и проверяем их снова.
+                    List<Channel> failed = new ArrayList<>();
+                    for (Channel ch : channels) {
+                        Result r = fresh.get(ch.key);
+                        if (r != null && r.netError) failed.add(ch);
+                    }
+                    if (!failed.isEmpty() && !bypass.isActive() && bypass.tryRecover()) {
+                        fresh.putAll(runAll(c, failed, prev));
                     }
                 }
-                pool.shutdownNow();
                 synchronized (Store.LOCK) {
                     // Каналы могли удалить/добавить во время проверки.
                     Map<String, Result> merged = new HashMap<>();
@@ -105,6 +104,25 @@ public final class Checker {
                 broadcast(c);
             }
         }
+    }
+
+    static Map<String, Result> runAll(final Context c, List<Channel> channels, final Map<String, Result> prev) {
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        List<Future<Result>> fut = new ArrayList<>();
+        for (final Channel ch : channels) {
+            fut.add(pool.submit((Callable<Result>) () -> checkOne(c, ch, prev.get(ch.key))));
+        }
+        Map<String, Result> fresh = new HashMap<>();
+        for (int i = 0; i < channels.size(); i++) {
+            try {
+                fresh.put(channels.get(i).key, fut.get(i).get(90, TimeUnit.SECONDS));
+            } catch (Exception e) {
+                Result r = prev.get(channels.get(i).key);
+                if (r != null) fresh.put(channels.get(i).key, r);
+            }
+        }
+        pool.shutdownNow();
+        return fresh;
     }
 
     /** Проверка в фоновом потоке (из интерфейса). */

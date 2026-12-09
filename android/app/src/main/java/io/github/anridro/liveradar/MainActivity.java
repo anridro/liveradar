@@ -215,7 +215,7 @@ public class MainActivity extends Activity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
         top.addView(logo, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        TextView title = text("LiveRadar", 21, pal.btnFg, true);
+        TextView title = text(getString(R.string.app_name), 21, pal.btnFg, true);
         title.setPadding(dp(10), 0, 0, 0);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView refresh = text("⟳", 24, pal.btnFg, true);
@@ -302,6 +302,7 @@ public class MainActivity extends Activity {
         st.append("В эфире: ").append(live.size()).append(" из ").append(channels.size())
                 .append(" · каждые ").append(Store.interval(this)).append(" мин.");
         if (last > 0) st.append(" · ").append(Util.hhmm(last));
+        if (Bypass.lastUsed(this)) st.append(" · обход блокировок");
         status.setText(st);
 
         if (channels.isEmpty()) {
@@ -555,6 +556,7 @@ public class MainActivity extends Activity {
         m.add(0, 7, 7, "Оформление: " + Palette.NAMES[Math.min(Store.theme(this), Palette.NAMES.length - 1)]);
         m.add(0, 8, 8, "Добавить виджет на экран");
         m.add(0, 9, 9, "Работа в фоне…");
+        if (BuildConfig.BYPASS) m.add(0, 10, 10, "Обход блокировок…");
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: batchDialog(); break;
@@ -569,6 +571,7 @@ public class MainActivity extends Activity {
                 case 7: themeDialog(); break;
                 case 8: pinWidget(); break;
                 case 9: backgroundDialog(); break;
+                case 10: bypassDialog(); break;
                 default: return false;
             }
             return true;
@@ -724,6 +727,44 @@ public class MainActivity extends Activity {
                     .setMessage("Долго нажмите на пустое место рабочего стола → «Виджеты» → LiveRadar и перетащите виджет на экран.")
                     .setPositiveButton("OK", null).show();
         }
+    }
+
+    void bypassDialog() {
+        dialog().setTitle("Обход блокировок (ByeDPI)")
+                .setMessage("Если YouTube не открывается напрямую (например, замедлен провайдером), LiveRadar сам "
+                        + "включает встроенный ByeDPI и подбирает рабочие параметры. Это не VPN: трафик никуда не "
+                        + "пересылается и не шифруется, обход работает только для проверок LiveRadar."
+                        + "\n\nСейчас: " + Bypass.status(this))
+                .setPositiveButton("Режим…", (d, w) -> dialog().setTitle("Обход блокировок")
+                        .setSingleChoiceItems(Bypass.MODE_NAMES, Bypass.mode(this), (d2, w2) -> {
+                            Bypass.setMode(this, w2);
+                            d2.dismiss();
+                            if (w2 != Bypass.MODE_OFF) checkNow();
+                        })
+                        .setNegativeButton("Отмена", null).show())
+                .setNeutralButton("Свои параметры…", (d, w) -> customBypassDialog())
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    void customBypassDialog() {
+        final EditText et = new EditText(this);
+        et.setText(Bypass.customCmd(this));
+        et.setHint("например: -d1 -s1+s -r1+s");
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog().setTitle("Параметры ByeDPI")
+                .setMessage("Для опытных: параметры командной строки ByeDPI (как в приложении ByeByeDPI). "
+                        + "Оставьте пустым — LiveRadar подберёт сам.")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    Bypass.setCustomCmd(this, et.getText().toString());
+                    checkNow();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     void backgroundDialog() {

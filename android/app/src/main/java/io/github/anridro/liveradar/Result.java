@@ -20,6 +20,8 @@ public class Result {
     public String error;
     public long checkedAt;
     public String notifiedVideoId;
+    /** Не сохраняется: ошибка была сетевой (похоже на блокировку). */
+    public transient boolean netError;
 
     public String displayName(Channel ch) {
         if (handle != null && !handle.isEmpty()) return handle;

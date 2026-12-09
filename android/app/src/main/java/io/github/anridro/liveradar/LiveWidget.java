@@ -45,7 +45,7 @@ public class LiveWidget extends AppWidgetProvider {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_live);
 
         List<Channel> live = Store.liveSorted(Store.channels(c), Store.results(c));
-        v.setTextViewText(R.id.w_title, live.isEmpty() ? "LiveRadar" : "🔴 В эфире: " + live.size());
+        v.setTextViewText(R.id.w_title, live.isEmpty() ? c.getString(R.string.app_name) : "🔴 В эфире: " + live.size());
         long last = Store.lastCheck(c);
         v.setTextViewText(R.id.w_updated, Checker.isRunning() ? "обновляю…" : last > 0 ? Util.hhmm(last) : "");
 

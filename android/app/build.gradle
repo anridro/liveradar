@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.anridro.liveradar'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0.0'
+        versionCode 2
+        versionName '1.1.0'
     }
 
     // Ключ подписи лежит в репозитории, чтобы любая сборка ставилась поверх предыдущей.
@@ -36,8 +36,110 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        buildConfig true
+    }
+
+    // Две версии: Lite — без обхода блокировок, BIG — со встроенным ByeDPI.
+    flavorDimensions 'edition'
+    productFlavors {
+        lite {
+            dimension 'edition'
+            resValue 'string', 'app_name', 'LiveRadar Lite'
+            buildConfigField 'boolean', 'BYPASS', 'false'
+        }
+        big {
+            dimension 'edition'
+            applicationIdSuffix '.big'
+            resValue 'string', 'app_name', 'LiveRadar BIG'
+            buildConfigField 'boolean', 'BYPASS', 'true'
+        }
+    }
+
+    // ByeDPI запускается как отдельная программа — её нужно распаковать из APK.
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+
+    ndkVersion '27.2.12479018'
+
+    sourceSets {
+        big {
+            jniLibs.srcDirs += ["$buildDir/byedpi-jni"]
+            assets.srcDirs += ["$buildDir/byedpi-assets"]
+        }
+    }
+
     lint {
         checkReleaseBuilds false
         abortOnError false
+    }
+}
+
+// ---------- ByeDPI (https://github.com/hufrea/byedpi, лицензия MIT) ----------
+// Исходники скачиваются при сборке и компилируются NDK в программу libciadpi.so для каждой архитектуры.
+def byedpiRepo = 'https://github.com/hufrea/byedpi'
+def byedpiSrc = file("$buildDir/byedpi-src")
+def byedpiOut = file("$buildDir/byedpi-jni")
+
+tasks.register('buildByeDpi') {
+    outputs.dir byedpiOut
+    doLast {
+        if (!new File(byedpiSrc, 'main.c').exists()) {
+            delete byedpiSrc
+            project.exec { commandLine 'git', 'clone', '--depth', '1', byedpiRepo, byedpiSrc.absolutePath }
+        }
+        def os = System.getProperty('os.name').toLowerCase()
+        def host = os.contains('win') ? 'windows-x86_64' : os.contains('mac') ? 'darwin-x86_64' : 'linux-x86_64'
+        def bin = "${android.ndkDirectory}/toolchains/llvm/prebuilt/${host}/bin"
+        def ext = os.contains('win') ? '.cmd' : ''
+        def srcs = fileTree(byedpiSrc) { include '*.c'; exclude 'win_service.c' }.files.collect { it.absolutePath }.sort()
+        def abis = [
+            'arm64-v8a'  : 'aarch64-linux-android26',
+            'armeabi-v7a': 'armv7a-linux-androideabi26',
+            'x86_64'     : 'x86_64-linux-android26',
+            'x86'        : 'i686-linux-android26',
+        ]
+        abis.each { abi, triple ->
+            def dir = new File(byedpiOut, abi)
+            dir.mkdirs()
+            project.exec {
+                commandLine(["${bin}/${triple}-clang${ext}", '-D_DEFAULT_SOURCE', '-std=c99', '-O2', '-w',
+                             '-I', byedpiSrc.absolutePath, '-o', new File(dir, 'libciadpi.so').absolutePath,
+                             '-Wl,-z,max-page-size=16384'] + srcs)
+            }
+        }
+        copy {
+            from new File(byedpiSrc, 'LICENSE')
+            into file("$buildDir/byedpi-assets")
+            rename { 'byedpi-LICENSE.txt' }
+        }
+    }
+}
+
+// ByeDPI нужен только версии BIG.
+tasks.matching { it.name.startsWith('preBig') && it.name.endsWith('Build') }.configureEach {
+    dependsOn 'buildByeDpi'
+}
+
+// Готовые APK с понятными именами — в android/dist/.
+tasks.register('dist') {
+    dependsOn 'assembleRelease'
+    doLast {
+        def out = rootProject.file('dist')
+        delete out
+        out.mkdirs()
+        copy {
+            from "$buildDir/outputs/apk/lite/release/app-lite-release.apk"
+            into out
+            rename { 'LiveRadar-Lite.apk' }
+        }
+        copy {
+            from "$buildDir/outputs/apk/big/release/app-big-release.apk"
+            into out
+            rename { 'LiveRadar-BIG.apk' }
+        }
     }
 }
