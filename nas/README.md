@@ -10,6 +10,9 @@
 Внешних зависимостей нет: используется официальный образ `node:22-alpine`,
 собирать ничего не нужно.
 
+> **Нет NAS?** Запуск на компьютере с Windows, Raspberry Pi, роутере или Android-телефоне —
+> в [STANDALONE.md](STANDALONE.md).
+
 ## 1. Создайте бота
 
 1. В Telegram откройте **@BotFather** → `/newbot` → придумайте имя и логин бота.
@@ -29,7 +32,9 @@ docker/yt-live-monitor/
 ├── app/
 │   ├── server.js
 │   ├── platforms.js
-│   └── index.html
+│   ├── index.html
+│   ├── config.example.env   ← нужен только для запуска без Docker
+│   ├── start.bat / start.sh ← то же
 └── data/          ← создастся сама, тут хранится список каналов (state.json)
 ```
 

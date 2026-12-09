@@ -1,19 +1,51 @@
 'use strict';
-// YouTube Live Monitor — серверная версия для NAS.
-// Без внешних зависимостей: только Node.js 20+ (встроенные fetch, http, fs).
+// Live Monitor — серверная версия (NAS, компьютер, Raspberry Pi, роутер, Android/Termux).
+// Без внешних зависимостей: только Node.js 18+ (встроенные fetch, http, fs).
 
 const http = require('node:http');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+
+if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
+  console.error(`Нужен Node.js 18 или новее (сейчас ${process.version}). Обновите Node.js.`);
+  process.exit(1);
+}
+
 const Platforms = require('./platforms.js');
 
-// ---------- Настройки из окружения ----------
+// ---------- Файл настроек config.env (для запуска без Docker) ----------
+// Строки вида КЛЮЧ=значение; # — комментарий. Переменные окружения (Docker/Portainer)
+// важнее файла: файл задаёт только то, что не задано в окружении.
+function loadConfigFile(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return false; }
+  for (const raw of text.replace(/^﻿/, '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!m) continue;
+    let val = m[2].trim();
+    if (/^(["']).*\1$/.test(val)) val = val.slice(1, -1);
+    else val = val.replace(/\s+#.*$/, '');
+    if (process.env[m[1]] === undefined || process.env[m[1]] === '') process.env[m[1]] = val;
+  }
+  return true;
+}
+const CONFIG_FILE = process.env.CONFIG_FILE || path.join(__dirname, 'config.env');
+const configLoaded = loadConfigFile(CONFIG_FILE);
+
+// Папка данных: в Docker — /data, без Docker — папка data рядом с server.js.
+function defaultDataDir() {
+  try { fs.accessSync('/data', fs.constants.W_OK); return '/data'; } catch { return path.join(__dirname, 'data'); }
+}
+
+// ---------- Настройки ----------
 const ENV = {
   token: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
   chatIds: (process.env.TELEGRAM_CHAT_ID || '').split(/[,\s]+/).filter(Boolean),
   port: Number(process.env.PORT) || 8090,
-  dataDir: process.env.DATA_DIR || '/data',
+  dataDir: process.env.DATA_DIR || defaultDataDir(),
   webPassword: process.env.WEB_PASSWORD || '',
   tz: process.env.TZ || 'Asia/Tashkent',
   notifyEnd: !/^(0|false|no)$/i.test(process.env.NOTIFY_END || 'true'),
@@ -736,7 +768,14 @@ const server = http.createServer(async (req, res) => {
 // ---------- Запуск ----------
 if (require.main === module) {
   loadState();
-  server.listen(ENV.port, () => log(`Веб-интерфейс: http://0.0.0.0:${ENV.port}`));
+  if (configLoaded) log('Настройки из файла:', CONFIG_FILE);
+  log('Папка данных:', ENV.dataDir);
+  server.on('error', (e) => {
+    if (e.code === 'EADDRINUSE') log(`Порт ${ENV.port} занят другой программой — укажите другой PORT в настройках`);
+    else log('Ошибка веб-сервера:', e.message);
+    process.exit(1);
+  });
+  server.listen(ENV.port, () => log(`Веб-интерфейс: http://<IP этого устройства>:${ENV.port}`));
   if (!TG) log('TELEGRAM_BOT_TOKEN не задан — уведомления отключены');
   else if (!ENV.chatIds.length) log('TELEGRAM_CHAT_ID не задан — напишите боту /start, он пришлёт ваш chat_id');
   pollTelegram();

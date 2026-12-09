@@ -7,6 +7,8 @@
 | Уведомления в браузере Chrome, Edge, Яндекс, Opera, Vivaldi, Brave | [1. Расширение для Chrome и похожих](#1-расширение-для-chrome-edge-яндекс-браузера-opera) |
 | Уведомления в браузере Firefox | [2. Расширение для Firefox](#2-расширение-для-firefox) |
 | Уведомления на телефон в Telegram, даже когда компьютер выключен | [3. Сервер на NAS + Telegram](#3-сервер-на-nas--telegram-бот) |
+| То же, но **NAS нет** (компьютер, Raspberry Pi, Android-телефон) | [nas/STANDALONE.md](nas/STANDALONE.md) |
+| То же, на **роутере** (Keenetic, ASUS Merlin, OpenWrt) | [router/README.md](router/README.md) |
 
 Расширение и сервер независимы: можно поставить что-то одно или всё сразу.
 
@@ -159,6 +161,10 @@ Firefox спрашивает отдельное разрешение на дос
 
 Сервер работает круглосуточно на NAS (или любом компьютере с Docker) и присылает уведомления
 в Telegram — на телефон, даже когда компьютер выключен.
+
+> **Нет NAS?** Сервер можно запустить на компьютере с Windows, Raspberry Pi или старом
+> Android-телефоне — пошагово в [nas/STANDALONE.md](nas/STANDALONE.md).
+> Для **роутера** есть отдельная лёгкая версия — [router/README.md](router/README.md).
 
 Коротко:
 
