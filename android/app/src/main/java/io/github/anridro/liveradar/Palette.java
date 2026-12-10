@@ -5,9 +5,9 @@ import android.graphics.Color;
 /** Цвета оформления (как темы в расширении). */
 public final class Palette {
     public static final String[] NAMES = {"Радар", "Ночь", "Twitch", "Kick", "Океан", "Закат", "Графит",
-            "Терминал", "Linux", "Старая бумага", "Стекло", "Аэро", "iOS"};
-    public static final int FONT_DEFAULT = 0, FONT_MONO = 1, FONT_SERIF = 2;
-    public static final String[] FONT_NAMES = {"Системный", "Моноширинный (терминал)", "С засечками (книга)"};
+            "Терминал", "Linux", "Старая бумага", "Стекло", "Аэро", "iOS", "Макинтош"};
+    public static final int FONT_DEFAULT = 0, FONT_MONO = 1, FONT_SERIF = 2, FONT_CONDENSED = 3, FONT_LIGHT = 4, FONT_MAC = 5;
+    public static final String[] FONT_NAMES = {"Системный", "Моноширинный (терминал)", "С засечками (книга)", "Узкий (Linux)", "Тонкий (iOS)", "Плотный (Макинтош)"};
     public static final int FX_NONE = 0, FX_GLASS = 1, FX_AERO = 2, FX_IOS = 3;
     public static final String[] FX_NAMES = {"Нет", "Стекло", "Аэро", "iOS"};
     /** Прозрачность карточек по умолчанию для эффекта, %. */
@@ -22,11 +22,12 @@ public final class Palette {
             {0xFFFFFAF3, 0xFFFF6A1A, 0xFFFFF0E2, 0xFFE8457C},
             {0xFF24272E, 0xFFFFB020, 0xFF33302A, 0xFF4C8DFF},
             {0xFF0B0F0B, 0xFF33FF66, 0xFF0F1D12, 0xFF33FF66, 0xFFB6FFC6, FONT_MONO},   // Терминал
-            {0xFF2C001E, 0xFFE95420, 0xFF3E0B2C, 0xFFE95420, 0xFFF4EEF1, FONT_DEFAULT}, // Linux (цвета Ubuntu)
+            {0xFF2C001E, 0xFFE95420, 0xFF3E0B2C, 0xFFE95420, 0xFFF4EEF1, FONT_CONDENSED}, // Linux (цвета Ubuntu)
             {0xFFF3E8CF, 0xFF8B4A1C, 0xFFE8D7B0, 0xFF7A4A1E, 0xFF3B2A18, FONT_SERIF},  // Старая бумага
             {0xFF1B2233, 0xFF7C5CFF, 0xFF2A2F4A, 0xFF22C3EE, 0xFFF2F4FF, FONT_DEFAULT, FX_GLASS}, // Стекло
             {0xFFDCEBF7, 0xFF2A7FD4, 0xFFE9F3FB, 0xFF3C8FDE, 0, FONT_DEFAULT, FX_AERO},          // Аэро (Windows 7)
-            {0xFFF2F2F7, 0xFFFF3B30, 0xFFFFFFFF, 0xFF007AFF, 0, FONT_DEFAULT, FX_IOS},           // iOS
+            {0xFFF2F2F7, 0xFFFF3B30, 0xFFFFFFFF, 0xFF007AFF, 0, FONT_LIGHT, FX_IOS},           // iOS
+            {0xFFE4E4E4, 0xFF3C3CBE, 0xFFFFFFFF, 0xFF4A4A4A, 0xFF000000, FONT_MAC},   // Макинтош (классическая Mac OS)
     };
     public final int effect, opacity;
 
@@ -36,6 +37,7 @@ public final class Palette {
     public final int island, islandFg, islandMuted, islandLine, islandLink;
     public final int btn, btnFg, btn2, btnOutline, btnGhost, err;
     public final android.graphics.Typeface face;
+    public final int font;
 
     /** Тема из настроек: свои цвета или готовая тема. */
     public static Palette of(android.content.Context c) {
@@ -86,9 +88,13 @@ public final class Palette {
         dark = lum(panel) < 0.2;
         bg = panel;
         fg = p.length > 4 && p[4] != 0 ? p[4] : (dark ? 0xFFE9EAEE : 0xFF1D1F24);
-        int font = p.length > 5 ? p[5] : FONT_DEFAULT;
+        font = p.length > 5 && p[5] >= 0 && p[5] < FONT_NAMES.length ? p[5] : FONT_DEFAULT;
         face = font == FONT_MONO ? android.graphics.Typeface.MONOSPACE
-                : font == FONT_SERIF ? android.graphics.Typeface.SERIF : android.graphics.Typeface.DEFAULT;
+                : font == FONT_SERIF ? android.graphics.Typeface.SERIF
+                : font == FONT_CONDENSED ? android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
+                : font == FONT_MAC ? android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                : font == FONT_LIGHT ? android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+                : android.graphics.Typeface.DEFAULT;
         muted = dark ? 0xFF9AA0AB : 0xFF6B7280;
         line = dark ? mix(panel, 0xFFFFFFFF, 0.12) : mix(panel, 0xFF000000, 0.09);
         card = alpha(dark ? mix(panel, 0xFFFFFFFF, 0.06) : mix(panel, 0xFF000000, 0.035), opacity);

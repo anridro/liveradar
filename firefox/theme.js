@@ -20,8 +20,10 @@
   const FONTS = {
     mono: 'ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace',
     serif: 'Georgia, "Times New Roman", "PT Serif", "DejaVu Serif", serif',
-    ubuntu: 'Ubuntu, "Ubuntu Sans", Cantarell, "Noto Sans", "DejaVu Sans", system-ui, sans-serif',
-    apple: '-apple-system, "SF Pro Text", "SF Pro Display", "Helvetica Neue", system-ui, sans-serif',
+    // на Windows нет ни Ubuntu, ни SF — подставляем непохожие друг на друга замены, а не общий system-ui
+    ubuntu: 'Ubuntu, "Ubuntu Sans", Cantarell, "Trebuchet MS", "DejaVu Sans", "Noto Sans", sans-serif',
+    apple: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif',
+    mac: 'ChicagoFLF, Chicago, Charcoal, "Geneva", "Lucida Grande", "Tahoma", "Verdana", sans-serif',
     segoe: '"Segoe UI", "Segoe UI Variable", Tahoma, system-ui, sans-serif',
   };
 
@@ -38,6 +40,7 @@
     'Стекло':    { panel: '#1b2233', accent: '#7c5cff', island: '#2a2f4a', button: '#22c3ee', radius: 14, panelRadius: 20, effect: 'glass', opacity: 45, blur: 18, text: '#f2f4ff' },
     'Аэро':      { panel: '#dcebf7', accent: '#2a7fd4', island: '#e9f3fb', button: '#3c8fde', radius: 6, panelRadius: 8, font: 'segoe', effect: 'aero', opacity: 35, blur: 12 },
     'iOS':       { panel: '#f2f2f7', accent: '#ff3b30', island: '#ffffff', button: '#007aff', radius: 12, panelRadius: 22, font: 'apple', effect: 'ios', opacity: 25, blur: 24 },
+    'Макинтош':  { panel: '#e4e4e4', accent: '#3c3cbe', island: '#ffffff', button: '#4a4a4a', radius: 4, panelRadius: 0, font: 'mac', text: '#000000' },
     'Старая бумага': { panel: '#f3e8cf', accent: '#8b4a1c', island: '#e8d7b0', button: '#7a4a1e', radius: 4, panelRadius: 6, font: 'serif', text: '#3b2a18' },
   };
 
@@ -159,6 +162,6 @@
     });
   } catch {}
 
-  const FONT_NAMES = { '': 'Системный', mono: 'Моноширинный (терминал)', serif: 'С засечками (книга)', ubuntu: 'Ubuntu (Linux)', apple: 'Как в iOS', segoe: 'Как в Windows' };
+  const FONT_NAMES = { '': 'Системный', mono: 'Моноширинный (терминал)', serif: 'С засечками (книга)', ubuntu: 'Ubuntu (Linux)', apple: 'Как в iOS', segoe: 'Как в Windows', mac: 'Как в старом Макинтоше' };
   Object.assign(globalThis, { THEME_FONTS: FONT_NAMES, THEME_EFFECTS: EFFECTS, DEFAULT_THEME, THEME_PRESETS, applyTheme, loadTheme, saveTheme, normalizeTheme: normalize });
 })();

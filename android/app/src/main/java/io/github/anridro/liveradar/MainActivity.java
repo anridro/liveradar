@@ -1509,7 +1509,7 @@ public class MainActivity extends Activity {
     int fontIndex() {
         int f = Store.fontFace(this);
         if (f >= 0) return Math.min(f, Palette.FONT_NAMES.length - 1);
-        return pal.face == Typeface.MONOSPACE ? Palette.FONT_MONO : pal.face == Typeface.SERIF ? Palette.FONT_SERIF : Palette.FONT_DEFAULT;
+        return pal.font;
     }
 
     // ---------- пауза и остановка проверок ----------
