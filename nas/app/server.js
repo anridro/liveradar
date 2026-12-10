@@ -13,7 +13,7 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 // Файлы программы, которые скачивает автообновление (новая версия может дополнить список).
 const UPDATE_FILES = ['server.js', 'platforms.js', 'index.html'];
 const UPDATE_SOURCE = (process.env.LIVERADAR_SOURCE || 'https://raw.githubusercontent.com/anridro/liveradar/main/nas/app').replace(/\/$/, '');
@@ -498,21 +498,46 @@ async function checkChannel(ch, prev) {
   }
 }
 
+// YouTube ограничивает частые запросы с одного адреса (HTTP 403/429 или страница проверки вместо канала).
+// Поэтому каналы YouTube проверяются не больше чем по 2 с паузой, а после 3 таких отказов подряд
+// остальные каналы YouTube в этой проверке пропускаются: у них остаётся прежний статус, без ложных ошибок.
+const YT_CONCURRENCY = 2;
+const isYtBlock = (e) => /HTTP (403|429)|ytInitialData/.test(e || '');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function doCheckAll() {
   const channels = state.channels.slice();
-  let i = 0;
-  const worker = async () => {
-    while (i < channels.length) {
-      const ch = channels[i++];
-      const was = state.results[ch.key] || {};
-      const r = await checkChannel(ch, was);
-      // Канал могли удалить во время проверки.
-      if (state.channels.some((c) => c.key === ch.key)) state.results[ch.key] = r;
-      // в журнал — новые ошибки (без имени канала: журнал уходит в публичный отчёт)
-      if (r.error && r.error !== was.error) diag('проверка ' + Platforms.platformOf(ch), r.error);
-    }
+  const yt = channels.filter((c) => Platforms.platformOf(c) === 'youtube');
+  const other = channels.filter((c) => Platforms.platformOf(c) !== 'youtube');
+  let ytBlocks = 0, ytSkipped = 0;
+  const runList = (list, n, isYt) => {
+    let i = 0;
+    const worker = async () => {
+      while (i < list.length) {
+        const ch = list[i++];
+        const was = state.results[ch.key] || {};
+        if (isYt && ytBlocks >= 3) { ytSkipped++; continue; }
+        if (isYt) await sleep(300 + Math.random() * 700);
+        const r = await checkChannel(ch, was);
+        if (isYt) {
+          if (isYtBlock(r.error)) {
+            ytBlocks++;
+            r.error = 'YouTube временно ограничил запросы с этого адреса (' + r.error.replace(/ \(страница согласия или капча\?\)/, '') + '), статус с прошлой проверки';
+          } else if (!r.error) ytBlocks = 0;
+        }
+        // Канал могли удалить во время проверки.
+        if (state.channels.some((c) => c.key === ch.key)) state.results[ch.key] = r;
+        // в журнал — новые ошибки (без имени канала: журнал уходит в публичный отчёт)
+        if (r.error && r.error !== was.error) diag('проверка ' + Platforms.platformOf(ch), r.error);
+      }
+    };
+    return Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
   };
-  await Promise.all(Array.from({ length: CHECK_CONCURRENCY }, worker));
+  await Promise.all([runList(other, CHECK_CONCURRENCY, false), runList(yt, YT_CONCURRENCY, true)]);
+  if (ytSkipped) {
+    diag('проверка youtube', `YouTube ограничил запросы: пропущено каналов ${ytSkipped}, проверю их в следующий раз`);
+    log(`YouTube ограничил запросы: пропущено ${ytSkipped} каналов`);
+  }
   state.lastCheckAt = Date.now();
   pruneDismissed();
   await updateBoards();
@@ -768,7 +793,14 @@ async function selfTest() {
   L.push('— Доступность');
   L.push('YouTube: ' + await probe('https://www.youtube.com/robots.txt'));
   L.push('Twitch: ' + await probe('https://gql.twitch.tv/gql', { method: 'POST', headers: { 'Client-Id': 'kimne78kx3ncx6brgo4mv6wki5h1ko', 'Content-Type': 'text/plain;charset=UTF-8', 'User-Agent': UA }, body: '{"query":"query{user(login:\\"twitch\\"){id}}"}' }));
-  L.push('Kick: ' + await probe('https://kick.com/api/v2/channels/kick', { headers: { Accept: 'application/json', 'User-Agent': UA } }));
+  if (ENV.kickClientId && ENV.kickClientSecret) {
+    // проверки Kick идут через официальный API по ключу — его и проверяем (kick.com напрямую с NAS обычно отвечает 403)
+    let tok = null;
+    try { tok = await getKickToken(); } catch (e) { L.push('Kick (ключ API): ОШИБКА: ' + e.message); }
+    if (tok) L.push('Kick (ключ API): ' + await probe('https://api.kick.com/public/v1/channels?slug=kick', { headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' } }));
+  } else {
+    L.push('Kick: ' + await probe('https://kick.com/api/v2/channels/kick', { headers: { Accept: 'application/json', 'User-Agent': UA } }));
+  }
   if (TG) L.push('Telegram API: ' + await probe(`${TG}/getMe`));
   L.push('GitHub (обновления): ' + await probe('https://raw.githubusercontent.com/anridro/liveradar/main/README.md'));
   const lg = (state.diagLog || []).slice().reverse();
@@ -1194,4 +1226,4 @@ if (require.main === module) {
   process.on('SIGINT', stop);
 }
 
-module.exports = { updateBoards, handleUpdate, checkChannel, ENV, normalizeChannelInput, splitInput, parseChannelPage, parseImport, formatDuration, listText, state };
+module.exports = { doCheckAll, updateBoards, handleUpdate, checkChannel, ENV, normalizeChannelInput, splitInput, parseChannelPage, parseImport, formatDuration, listText, state };
