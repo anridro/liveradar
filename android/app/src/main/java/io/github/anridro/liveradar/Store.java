@@ -75,7 +75,52 @@ public final class Store {
     }
 
     public static void setInterval(Context c, int minutes) {
-        prefs(c).edit().putInt("interval", Math.max(15, minutes)).apply();
+        prefs(c).edit().putInt("interval", Math.max(5, minutes)).apply();
+    }
+
+    /** Масштаб шрифта, %: 80…150. */
+    public static int fontScale(Context c) {
+        return prefs(c).getInt("fontScale", 100);
+    }
+
+    public static void setFontScale(Context c, int pct) {
+        prefs(c).edit().putInt("fontScale", Math.max(70, Math.min(160, pct))).apply();
+    }
+
+    /** Свои цвета темы: фон, островок, фон островка, кнопки (или null). */
+    public static int[] customColors(Context c) {
+        String v = prefs(c).getString("themeColors", "");
+        String[] p = v.split(",");
+        if (p.length != 4) return null;
+        try {
+            int[] out = new int[4];
+            for (int i = 0; i < 4; i++) out[i] = (int) Long.parseLong(p[i].trim(), 16);
+            return out;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    public static void setCustomColors(Context c, int[] colors) {
+        if (colors == null) {
+            prefs(c).edit().remove("themeColors").apply();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(String.format("%08X", colors[i]));
+        }
+        prefs(c).edit().putString("themeColors", sb.toString()).apply();
+    }
+
+    /** Пункты меню ⋮, которые показывать. */
+    public static boolean menuItem(Context c, String key) {
+        return prefs(c).getBoolean("menu_" + key, true);
+    }
+
+    public static void setMenuItem(Context c, String key, boolean on) {
+        prefs(c).edit().putBoolean("menu_" + key, on).apply();
     }
 
     public static int theme(Context c) {
@@ -83,7 +128,7 @@ public final class Store {
     }
 
     public static void setTheme(Context c, int idx) {
-        prefs(c).edit().putInt("theme", idx).apply();
+        prefs(c).edit().putInt("theme", idx).remove("themeColors").apply();
     }
 
     public static boolean notifyEnd(Context c) {
@@ -112,37 +157,123 @@ public final class Store {
         }
     }
 
-    /** Добавляет каналы (вызывать не из главного потока: /c/-ссылки разрешаются через сеть). */
-    public static AddReport addMany(Context c, List<String> raw, boolean replace) {
+    /**
+     * Добавляет каналы, предварительно проверив, что они существуют (вызывать не из главного потока).
+     * Несуществующие и недоступные ссылки не добавляются — они попадают в отчёт.
+     */
+    public static AddReport addMany(Context c, List<String> raw, boolean replace, Checker.Progress progress) {
         AddReport rep = new AddReport();
-        List<Channel> resolved = new ArrayList<>();
+        List<Channel> existing = replace ? new ArrayList<>() : channels(c);
+        List<Channel> toProbe = new ArrayList<>();
         for (String s : raw) {
+            Channel ch;
             try {
-                resolved.add(ChannelInput.resolve(s));
+                ch = ChannelInput.resolve(s);
             } catch (Exception e) {
                 rep.invalid.add(s + " — " + Util.errorText(e));
+                continue;
+            }
+            boolean dup = false;
+            for (Channel x : existing) if (x.key.equalsIgnoreCase(ch.key)) { dup = true; break; }
+            for (Channel x : toProbe) if (x.key.equalsIgnoreCase(ch.key)) { dup = true; break; }
+            if (dup) rep.duplicates++;
+            else toProbe.add(ch);
+        }
+        Map<String, Result> probed = toProbe.isEmpty() ? new HashMap<>() : Checker.probeMany(c, toProbe, progress);
+        List<Channel> ok = new ArrayList<>();
+        for (Channel ch : toProbe) {
+            Result r = probed.get(ch.key);
+            if (r == null) rep.invalid.add(ch.pageUrl() + " — не удалось проверить");
+            else if (r.error != null) {
+                rep.invalid.add(ch.pageUrl() + " — " + (r.netError ? "нет связи, попробуйте позже" : r.error));
+            } else {
+                if (r.handle != null && "youtube".equals(ch.platform)) ch.label = r.handle;
+                ok.add(ch);
             }
         }
         synchronized (LOCK) {
             List<Channel> list = replace ? new ArrayList<>() : channels(c);
-            for (Channel ch : resolved) {
+            Map<String, Result> res = replace ? new HashMap<>() : results(c);
+            if (replace) {
+                Map<String, Result> old = results(c);
+                for (Channel ch : ok) if (old.containsKey(ch.key)) res.put(ch.key, old.get(ch.key));
+            }
+            for (Channel ch : ok) {
                 boolean dup = false;
                 for (Channel x : list) if (x.key.equalsIgnoreCase(ch.key)) { dup = true; break; }
-                if (dup) rep.duplicates++;
-                else {
-                    list.add(ch);
-                    rep.added.add(ch);
-                }
+                if (dup) { rep.duplicates++; continue; }
+                list.add(ch);
+                rep.added.add(ch);
+                res.put(ch.key, probed.get(ch.key));
             }
             saveChannels(c, list);
-            if (replace) {
-                Map<String, Result> res = results(c);
-                Map<String, Result> keep = new HashMap<>();
-                for (Channel ch : list) if (res.containsKey(ch.key)) keep.put(ch.key, res.get(ch.key));
-                saveResults(c, keep);
-            }
+            saveResults(c, res);
         }
         return rep;
+    }
+
+    /** Замена ссылки канала (с проверкой). null — успешно, иначе текст ошибки. */
+    public static String replaceChannel(Context c, String oldKey, String raw) {
+        Channel ch;
+        try {
+            ch = ChannelInput.resolve(raw);
+        } catch (Exception e) {
+            return Util.errorText(e);
+        }
+        synchronized (LOCK) {
+            for (Channel x : channels(c)) {
+                if (x.key.equalsIgnoreCase(ch.key) && !x.key.equals(oldKey)) return "этот канал уже есть в списке";
+            }
+        }
+        List<Channel> one = new ArrayList<>();
+        one.add(ch);
+        Result r = Checker.probeMany(c, one, null).get(ch.key);
+        if (r == null) return "не удалось проверить";
+        if (r.error != null) return r.netError ? "нет связи, попробуйте позже" : r.error;
+        if (r.handle != null && "youtube".equals(ch.platform)) ch.label = r.handle;
+        synchronized (LOCK) {
+            List<Channel> list = channels(c);
+            Map<String, Result> res = results(c);
+            boolean found = false;
+            for (int i = 0; i < list.size(); i++) {
+                if (list.get(i).key.equals(oldKey)) {
+                    list.set(i, ch);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) list.add(ch);
+            res.remove(oldKey);
+            res.put(ch.key, r);
+            saveChannels(c, list);
+            saveResults(c, res);
+        }
+        return null;
+    }
+
+    /** Сдвинуть канал вверх (-1) или вниз (+1). */
+    public static void move(Context c, String key, int dir) {
+        synchronized (LOCK) {
+            List<Channel> list = channels(c);
+            for (int i = 0; i < list.size(); i++) {
+                if (list.get(i).key.equals(key)) {
+                    int j = i + dir;
+                    if (j < 0 || j >= list.size()) return;
+                    Channel t = list.get(i);
+                    list.set(i, list.get(j));
+                    list.set(j, t);
+                    saveChannels(c, list);
+                    return;
+                }
+            }
+        }
+    }
+
+    public static void removeAll(Context c) {
+        synchronized (LOCK) {
+            saveChannels(c, new ArrayList<>());
+            saveResults(c, new HashMap<>());
+        }
     }
 
     public static void remove(Context c, String key) {

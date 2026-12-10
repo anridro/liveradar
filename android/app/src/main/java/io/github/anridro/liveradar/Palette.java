@@ -22,8 +22,18 @@ public final class Palette {
     public final int island, islandFg, islandMuted, islandLine, islandLink;
     public final int btn, btnFg, btn2, btnOutline, btnGhost, err;
 
+    /** Тема из настроек: свои цвета или готовая тема. */
+    public static Palette of(android.content.Context c) {
+        int[] custom = Store.customColors(c);
+        return new Palette(custom != null ? custom : PRESETS[Math.max(0, Math.min(PRESETS.length - 1, Store.theme(c)))]);
+    }
+
     public Palette(int idx) {
-        int[] p = PRESETS[Math.max(0, Math.min(PRESETS.length - 1, idx))];
+        this(PRESETS[Math.max(0, Math.min(PRESETS.length - 1, idx))]);
+    }
+
+    /** p: фон, островок (акцент), фон островка, кнопки. */
+    public Palette(int[] p) {
         int panel = p[0];
         accent = p[1];
         island = p[2];

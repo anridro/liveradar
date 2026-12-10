@@ -53,34 +53,52 @@ public final class YouTube {
         return null;
     }
 
-    static JSONObject initialData(String html) {
-        String s = extractJsonVar(html, "var ytInitialData =");
-        if (s == null) s = extractJsonVar(html, "window[\"ytInitialData\"] =");
-        if (s == null) return null;
-        try {
-            return new JSONObject(s);
-        } catch (JSONException e) {
-            return null;
-        }
+    /** Начало ytInitialData в странице (-1 — нет). */
+    static int dataStart(String html) {
+        int i = html.indexOf("var ytInitialData");
+        if (i < 0) i = html.indexOf("window[\"ytInitialData\"]");
+        return i;
     }
 
-    /** Все объекты с ключом key (обход в глубину). */
-    static void collect(Object o, String key, List<JSONObject> out) {
-        if (o instanceof JSONObject) {
-            JSONObject j = (JSONObject) o;
-            JSONObject hit = j.optJSONObject(key);
-            if (hit != null) out.add(hit);
-            Iterator<String> it = j.keys();
-            while (it.hasNext()) collect(j.opt(it.next()), key, out);
-        } else if (o instanceof JSONArray) {
-            JSONArray a = (JSONArray) o;
-            for (int i = 0; i < a.length(); i++) collect(a.opt(i), key, out);
+    /** Объект JSON, начинающийся с '{' в позиции brace (с учётом строк и экранирования). */
+    static String objectAt(String html, int brace) {
+        int depth = 0;
+        boolean inStr = false, esc = false;
+        for (int i = brace; i < html.length(); i++) {
+            char ch = html.charAt(i);
+            if (inStr) {
+                if (esc) esc = false;
+                else if (ch == '\\') esc = true;
+                else if (ch == '"') inStr = false;
+            } else if (ch == '"') {
+                inStr = true;
+            } else if (ch == '{') {
+                depth++;
+            } else if (ch == '}') {
+                depth--;
+                if (depth == 0) return html.substring(brace, i + 1);
+            }
         }
+        return null;
     }
 
-    static List<JSONObject> all(Object o, String key) {
+    /**
+     * Небольшие куски ytInitialData с нужным ключом — вместо разбора всей страницы целиком
+     * (полный разбор занимал десятки мегабайт памяти и на слабых телефонах ронял приложение).
+     */
+    static List<JSONObject> pieces(String html, int from, String key, int max) {
         List<JSONObject> out = new ArrayList<>();
-        collect(o, key, out);
+        String needle = "\"" + key + "\":{";
+        int i = from;
+        while (out.size() < max && (i = html.indexOf(needle, i)) != -1) {
+            int brace = i + needle.length() - 1;
+            String obj = objectAt(html, brace);
+            if (obj == null) break;
+            try {
+                out.add(new JSONObject(obj));
+            } catch (JSONException ignored) { }
+            i = brace + obj.length();
+        }
         return out;
     }
 
@@ -161,12 +179,12 @@ public final class YouTube {
     }
 
     public static Result parse(String html) throws IOException {
-        JSONObject data = initialData(html);
-        if (data == null) throw new IOException("нет ytInitialData");
+        int start = dataStart(html);
+        if (start < 0) throw new IOException("страница канала не распознана");
         Result r = new Result();
         r.platform = "youtube";
 
-        List<JSONObject> headers = all(data, "pageHeaderViewModel");
+        List<JSONObject> headers = pieces(html, start, "pageHeaderViewModel", 1);
         if (!headers.isEmpty()) {
             JSONObject h = headers.get(0);
             JSONArray src = (JSONArray) opt(path(h, "image.decoratedAvatarViewModel.avatar.avatarViewModel.image.sources"), JSONArray.class);
@@ -194,7 +212,7 @@ public final class YouTube {
             r.channelTitle = pathStr(h, "title.dynamicTextViewModel.text.content");
         }
 
-        for (JSONObject lockup : all(data, "lockupViewModel")) {
+        for (JSONObject lockup : pieces(html, start, "lockupViewModel", 40)) {
             if (!lockupIsLive(lockup)) continue;
             JSONObject meta = (JSONObject) opt(path(lockup, "metadata.lockupMetadataViewModel"), JSONObject.class);
             r.live = true;
@@ -207,7 +225,7 @@ public final class YouTube {
         }
 
         if (!r.live) {
-            for (JSONObject v : all(data, "videoRenderer")) {
+            for (JSONObject v : pieces(html, start, "videoRenderer", 40)) {
                 boolean live = false;
                 JSONArray ov = v.optJSONArray("thumbnailOverlays");
                 if (ov != null) for (int i = 0; i < ov.length(); i++) {

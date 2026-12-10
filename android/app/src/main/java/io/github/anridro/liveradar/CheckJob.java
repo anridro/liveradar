@@ -17,6 +17,8 @@ public class CheckJob extends JobService {
         new Thread(() -> {
             try {
                 Checker.checkAll(getApplicationContext());
+            } catch (Throwable e) {
+                Crash.log(getApplicationContext(), e);
             } finally {
                 jobFinished(params, false);
             }
@@ -29,10 +31,17 @@ public class CheckJob extends JobService {
         return true;
     }
 
+    /**
+     * Фоновые проверки. JobScheduler не умеет чаще 15 минут — для 5 и 10 минут добавляется будильник
+     * (AlarmManager); в режиме сна Android всё равно может откладывать проверки.
+     */
     public static void schedule(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js == null) return;
-        long ms = Store.interval(c) * 60_000L;
+        int min = Store.interval(c);
+        if (min < 15) AlarmReceiver.set(c, min);
+        else AlarmReceiver.cancel(c);
+        long ms = Math.max(15, min) * 60_000L;
         JobInfo job = new JobInfo.Builder(PERIODIC_ID, new ComponentName(c, CheckJob.class))
                 .setPeriodic(ms)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)

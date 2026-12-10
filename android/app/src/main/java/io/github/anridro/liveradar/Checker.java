@@ -25,14 +25,35 @@ public final class Checker {
         return running;
     }
 
+    /** Запрос к площадке без побочных действий. */
+    static Result fetch(Channel ch) throws Exception {
+        Result r;
+        if ("twitch".equals(ch.platform)) r = Streams.twitch(ch.name());
+        else if ("kick".equals(ch.platform)) r = Streams.kick(ch.name());
+        else r = YouTube.check(ch);
+        r.platform = ch.platform;
+        return r;
+    }
+
+    static Result errorResult(Channel ch, Result prev, Throwable e) {
+        Result r = new Result();
+        r.platform = ch.platform;
+        if (prev != null) {
+            r.avatar = prev.avatar;
+            r.handle = prev.handle;
+            r.channelTitle = prev.channelTitle;
+            r.notifiedVideoId = prev.notifiedVideoId;
+        }
+        r.error = e instanceof OutOfMemoryError ? "не хватило памяти" : Util.errorText(e);
+        r.netError = Bypass.isNetworkError(e);
+        r.checkedAt = System.currentTimeMillis();
+        return r;
+    }
+
     static Result checkOne(Context c, Channel ch, Result prev) {
         if (prev == null) prev = new Result();
         try {
-            Result r;
-            if ("twitch".equals(ch.platform)) r = Streams.twitch(ch.name());
-            else if ("kick".equals(ch.platform)) r = Streams.kick(ch.name());
-            else r = YouTube.check(ch);
-            r.platform = ch.platform;
+            Result r = fetch(ch);
             if (!r.live) r.url = null;
             r.notifiedVideoId = prev.notifiedVideoId;
             r.checkedAt = System.currentTimeMillis();
@@ -52,18 +73,74 @@ public final class Checker {
             }
             if (r.live) Avatars.load(c, r.avatar); // для виджета
             return r;
-        } catch (Exception e) {
-            Result r = new Result();
-            r.platform = ch.platform;
-            r.avatar = prev.avatar;
-            r.handle = prev.handle;
-            r.channelTitle = prev.channelTitle;
-            r.notifiedVideoId = prev.notifiedVideoId;
-            r.error = Util.errorText(e);
-            r.netError = Bypass.isNetworkError(e);
+        } catch (Throwable e) {
+            return errorResult(ch, prev, e);
+        }
+    }
+
+    /**
+     * Проверка канала перед добавлением: существует ли он. Ошибка — в r.error.
+     * Уведомление о текущем эфире не присылается (канал только что добавили).
+     */
+    static Result probeOne(Channel ch) {
+        try {
+            Result r = fetch(ch);
+            if ("youtube".equals(ch.platform) && r.channelTitle == null && r.handle == null && r.avatar == null) {
+                throw new java.io.IOException("это не страница канала");
+            }
+            if (r.live && r.videoId != null && "youtube".equals(ch.platform)) r.startedAt = YouTube.streamStart(r.videoId);
+            if (!r.live) r.url = null;
+            r.notifiedVideoId = r.videoId;
             r.checkedAt = System.currentTimeMillis();
             return r;
+        } catch (Http.StatusException e) {
+            Result r = errorResult(ch, null, e);
+            if (e.code == 404) r.error = "канал не найден";
+            return r;
+        } catch (Throwable e) {
+            return errorResult(ch, null, e);
         }
+    }
+
+    public interface Progress {
+        void step(int done, int total);
+    }
+
+    /** Проверка новых каналов (с обходом блокировок в версии BIG). */
+    public static Map<String, Result> probeMany(Context ctx, List<Channel> list, Progress progress) {
+        final Context c = ctx.getApplicationContext();
+        synchronized (RUN) {
+            Map<String, Result> out = new HashMap<>();
+            try (Bypass.Session bypass = Bypass.open(c)) {
+                out.putAll(probeAll(list, progress));
+                List<Channel> failed = new ArrayList<>();
+                for (Channel ch : list) {
+                    Result r = out.get(ch.key);
+                    if (r != null && r.netError) failed.add(ch);
+                }
+                if (!failed.isEmpty() && !bypass.isActive() && bypass.tryRecover()) out.putAll(probeAll(failed, progress));
+            } catch (Throwable e) {
+                Crash.log(c, e);
+            }
+            return out;
+        }
+    }
+
+    static Map<String, Result> probeAll(List<Channel> list, final Progress progress) {
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        List<Future<Result>> fut = new ArrayList<>();
+        for (final Channel ch : list) fut.add(pool.submit((Callable<Result>) () -> probeOne(ch)));
+        Map<String, Result> out = new HashMap<>();
+        for (int i = 0; i < list.size(); i++) {
+            try {
+                out.put(list.get(i).key, fut.get(i).get(120, TimeUnit.SECONDS));
+            } catch (Throwable e) {
+                out.put(list.get(i).key, errorResult(list.get(i), null, e));
+            }
+            if (progress != null) progress.step(i + 1, list.size());
+        }
+        pool.shutdownNow();
+        return out;
     }
 
     /** Синхронная проверка (не из главного потока). */
@@ -98,6 +175,8 @@ public final class Checker {
                     }
                     Store.saveResults(c, merged);
                 }
+            } catch (Throwable e) {
+                Crash.log(c, e);
             } finally {
                 running = false;
                 LiveWidget.updateAll(c);
@@ -107,7 +186,7 @@ public final class Checker {
     }
 
     static Map<String, Result> runAll(final Context c, List<Channel> channels, final Map<String, Result> prev) {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        ExecutorService pool = Executors.newFixedThreadPool(3);
         List<Future<Result>> fut = new ArrayList<>();
         for (final Channel ch : channels) {
             fut.add(pool.submit((Callable<Result>) () -> checkOne(c, ch, prev.get(ch.key))));
@@ -116,7 +195,7 @@ public final class Checker {
         for (int i = 0; i < channels.size(); i++) {
             try {
                 fresh.put(channels.get(i).key, fut.get(i).get(90, TimeUnit.SECONDS));
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 Result r = prev.get(channels.get(i).key);
                 if (r != null) fresh.put(channels.get(i).key, r);
             }
@@ -128,6 +207,7 @@ public final class Checker {
     /** Проверка в фоновом потоке (из интерфейса). */
     public static void checkAsync(Context ctx) {
         final Context c = ctx.getApplicationContext();
+        if (running) return;
         new Thread(() -> checkAll(c), "liveradar-check").start();
     }
 

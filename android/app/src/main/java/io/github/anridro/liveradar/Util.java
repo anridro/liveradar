@@ -60,12 +60,25 @@ public final class Util {
                 : String.format(Locale.US, "%d:%02d", m, s);
     }
 
+    /** «только что», «5 мин назад», «2 ч назад», «вчера 14:05». */
+    public static String ago(long ts) {
+        if (ts <= 0) return "ещё не проверялся";
+        long m = (System.currentTimeMillis() - ts) / 60000;
+        if (m < 1) return "проверено только что";
+        if (m < 60) return "проверено " + m + " мин назад";
+        if (m < 24 * 60) return "проверено " + (m / 60) + " ч " + (m % 60) + " мин назад";
+        return "проверено " + new java.text.SimpleDateFormat("d MMM HH:mm", RU).format(new java.util.Date(ts));
+    }
+
     public static String hhmm(long ts) {
         return new java.text.SimpleDateFormat("HH:mm", RU).format(new java.util.Date(ts));
     }
 
     public static String errorText(Throwable e) {
-        if (e instanceof java.net.SocketTimeoutException) return "таймаут";
+        if (e instanceof Http.StatusException && ((Http.StatusException) e).code == 404) return "не найден (404)";
+        if (e instanceof java.net.SocketTimeoutException) {
+            return e.getMessage() != null && e.getMessage().startsWith("сеть") ? e.getMessage() : "таймаут";
+        }
         if (e instanceof java.net.UnknownHostException) return "нет сети";
         if (e instanceof java.net.ConnectException) return "нет соединения";
         String m = e.getMessage();

@@ -5,11 +5,14 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -30,11 +33,15 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -50,6 +57,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,15 +65,41 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     static final int REQ_IMPORT = 10;
     static final int REQ_EXPORT = 11;
-    static final int[] INTERVALS = {15, 30, 60, 120, 180};
+    static final int TAB_LIVE = 0, TAB_SETTINGS = 1;
+    static final int[] INTERVALS = {5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 90, 120, 180};
+    /** Пункты меню ⋮: ключ и название. */
+    static final String[][] MENU = {
+            {"batch", "Добавить списком…"},
+            {"import", "Импорт из файла…"},
+            {"export", "Экспорт в файл…"},
+            {"share", "Поделиться списком"},
+            {"widget", "Добавить виджет на экран"},
+            {"background", "Работа в фоне…"},
+            {"bypass", "Обход блокировок…"},
+            {"settings", "Настройки"},
+    };
+    /** Цвета для выбора. */
+    static final int[] SWATCHES = {
+            0xFFFFFFFF, 0xFFF5F5F7, 0xFFFFF8EE, 0xFFF2F8FC, 0xFFF7F5FC, 0xFFFFF4F5,
+            0xFF24272E, 0xFF16181D, 0xFF0F1310, 0xFF101828, 0xFF1E1B2E, 0xFF000000,
+            0xFFE0182D, 0xFFFF3B5C, 0xFFE8457C, 0xFFFF6A1A, 0xFFFFB020, 0xFFF5D90A,
+            0xFF53FC18, 0xFF22C55E, 0xFF14B8A6, 0xFF0A84C6, 0xFF4C8DFF, 0xFF9146FF,
+            0xFFFFE4E8, 0xFFEFE6FF, 0xFFE1F1FB, 0xFFE6F7E9, 0xFF2A1D24, 0xFF17261A,
+    };
 
     Palette pal;
-    LinearLayout header, listBox;
-    TextView status;
+    float fs = 1f;
+    int tab = TAB_LIVE;
+    LinearLayout header, content, listBox, settingsBox;
+    TextView status, tabLive, tabSettings;
+    ScrollView scroll;
     EditText input;
+    String busy; // текст «Проверяю ссылки…» на время добавления
+    long lastAuto;
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService bg = Executors.newFixedThreadPool(3);
     final List<Object[]> timers = new ArrayList<>(); // {TextView, String prefix, Long startedAt}
+    final List<Object[]> agoLabels = new ArrayList<>(); // {TextView, Long checkedAt}
     boolean receiverOn;
 
     final BroadcastReceiver updated = new BroadcastReceiver() {
@@ -81,6 +115,14 @@ public class MainActivity extends Activity {
             long now = System.currentTimeMillis();
             for (Object[] t : timers) {
                 ((TextView) t[0]).setText(t[1] + "⏱ " + Util.duration(now - (Long) t[2]));
+            }
+            for (Object[] t : agoLabels) ((TextView) t[0]).setText(Util.ago((Long) t[1]));
+            // Пока приложение открыто — проверяем по расписанию сами.
+            long interval = Store.interval(MainActivity.this) * 60_000L;
+            if (!Checker.isRunning() && busy == null && now - Store.lastCheck(MainActivity.this) >= interval
+                    && now - lastAuto > 60_000 && !Store.channels(MainActivity.this).isEmpty()) {
+                lastAuto = now;
+                Checker.checkAsync(MainActivity.this);
             }
             ui.postDelayed(this, 1000);
         }
@@ -101,7 +143,7 @@ public class MainActivity extends Activity {
     TextView text(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * fs);
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
@@ -113,10 +155,12 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setStateListAnimator(null);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14 * fs);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
-        b.setPadding(dp(16), dp(10), dp(16), dp(10));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dp(14), dp(9), dp(14), dp(9));
         GradientDrawable d;
         if (primary) {
             d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{pal.btn, pal.btn2});
@@ -132,6 +176,13 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    LinearLayout.LayoutParams wrap(int left, int top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(left);
+        lp.topMargin = dp(top);
+        return lp;
+    }
+
     AlertDialog.Builder dialog() {
         return new AlertDialog.Builder(this, pal.dark
                 ? android.R.style.Theme_DeviceDefault_Dialog_Alert
@@ -142,7 +193,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        pal = new Palette(Store.theme(this));
+        if (state != null) tab = state.getInt("tab", TAB_LIVE);
+        loadLook();
         buildUi();
         Notifier.ensureChannels(this);
         CheckJob.schedule(this);
@@ -151,9 +203,12 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
         handleShare(getIntent());
-        if (System.currentTimeMillis() - Store.lastCheck(this) > 3 * 60_000 && !Store.channels(this).isEmpty()) {
-            Checker.checkAsync(this);
-        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab);
     }
 
     @Override
@@ -170,6 +225,7 @@ public class MainActivity extends Activity {
         else registerReceiver(updated, f);
         receiverOn = true;
         render();
+        ui.removeCallbacks(tick);
         ui.post(tick);
     }
 
@@ -184,10 +240,30 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        ui.removeCallbacksAndMessages(null);
         bg.shutdown();
     }
 
-    // ---------- интерфейс ----------
+    @Override
+    public void onBackPressed() {
+        if (tab == TAB_SETTINGS) showTab(TAB_LIVE);
+        else super.onBackPressed();
+    }
+
+    void loadLook() {
+        pal = Palette.of(this);
+        fs = Store.fontScale(this) / 100f;
+    }
+
+    /** Пересобрать экран (после смены темы или шрифта), сохранив вкладку и прокрутку. */
+    void rebuild() {
+        final int y = scroll != null ? scroll.getScrollY() : 0;
+        loadLook();
+        buildUi();
+        if (scroll != null) scroll.post(() -> scroll.scrollTo(0, y));
+    }
+
+    // ---------- каркас: шапка, вкладки ----------
     @SuppressWarnings("deprecation")
     void buildUi() {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
@@ -202,46 +278,120 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(pal.bg);
 
-        // Шапка
         header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable hg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{pal.btn, pal.accent});
         hg.setCornerRadii(new float[]{0, 0, 0, 0, dp(22), dp(22), dp(22), dp(22)});
         header.setBackground(hg);
-        header.setPadding(dp(16), dp(12), dp(8), dp(14));
+        header.setPadding(dp(16), dp(12), dp(8), dp(12));
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
-        top.addView(logo, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        TextView title = text(getString(R.string.app_name), 21, pal.btnFg, true);
+        top.addView(logo, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        TextView title = text(getString(R.string.app_name), 19, pal.btnFg, true);
         title.setPadding(dp(10), 0, 0, 0);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView refresh = text("⟳", 24, pal.btnFg, true);
-        refresh.setPadding(dp(12), dp(4), dp(12), dp(4));
+        refresh.setPadding(dp(12), dp(2), dp(12), dp(2));
         refresh.setOnClickListener(v -> checkNow());
         top.addView(refresh);
         final TextView more = text("⋮", 24, pal.btnFg, true);
-        more.setPadding(dp(12), dp(4), dp(12), dp(4));
+        more.setPadding(dp(12), dp(2), dp(12), dp(2));
         more.setOnClickListener(v -> showMenu(more));
         top.addView(more);
         header.addView(top);
 
         status = text("", 12.5f, pal.btnFg, false);
-        status.setAlpha(0.9f);
-        status.setPadding(dp(2), dp(6), dp(8), 0);
+        status.setAlpha(0.92f);
+        status.setPadding(dp(2), dp(4), dp(8), dp(8));
         header.addView(status);
+
+        // Вкладки
+        LinearLayout tabs = new LinearLayout(this);
+        GradientDrawable tb = round(0x33000000, 14);
+        tabs.setBackground(tb);
+        tabs.setPadding(dp(3), dp(3), dp(3), dp(3));
+        tabLive = text("Эфиры", 14, pal.btnFg, true);
+        tabSettings = text("Настройки", 14, pal.btnFg, true);
+        for (TextView t : new TextView[]{tabLive, tabSettings}) {
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(7), 0, dp(7));
+            tabs.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        tabLive.setOnClickListener(v -> showTab(TAB_LIVE));
+        tabSettings.setOnClickListener(v -> showTab(TAB_SETTINGS));
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.rightMargin = dp(8);
+        header.addView(tabs, tl);
         root.addView(header);
 
-        // Добавление канала
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        // Отступы под строку состояния, панель навигации и клавиатуру.
+        root.setOnApplyWindowInsetsListener((v, ins) -> {
+            int t, b;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                t = i.top;
+                b = i.bottom;
+            } else {
+                t = ins.getSystemWindowInsetTop();
+                b = ins.getSystemWindowInsetBottom();
+            }
+            header.setPadding(dp(16), dp(12) + t, dp(8), dp(12));
+            v.setPadding(0, 0, 0, b);
+            return ins;
+        });
+        setContentView(root);
+        showTab(tab);
+    }
+
+    void showTab(int t) {
+        tab = t;
+        tabLive.setBackground(t == TAB_LIVE ? round(0x40FFFFFF, 11) : null);
+        tabSettings.setBackground(t == TAB_SETTINGS ? round(0x40FFFFFF, 11) : null);
+        tabLive.setAlpha(t == TAB_LIVE ? 1f : 0.75f);
+        tabSettings.setAlpha(t == TAB_SETTINGS ? 1f : 0.75f);
+        content.removeAllViews();
+        timers.clear();
+        agoLabels.clear();
+        listBox = null;
+        settingsBox = null;
+
+        if (t == TAB_LIVE) {
+            content.addView(addRow());
+            scroll = new ScrollView(this);
+            scroll.setFillViewport(true);
+            listBox = new LinearLayout(this);
+            listBox.setOrientation(LinearLayout.VERTICAL);
+            listBox.setPadding(dp(12), dp(8), dp(12), dp(24));
+            scroll.addView(listBox);
+            content.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        } else {
+            scroll = new ScrollView(this);
+            settingsBox = new LinearLayout(this);
+            settingsBox.setOrientation(LinearLayout.VERTICAL);
+            settingsBox.setPadding(dp(12), dp(12), dp(12), dp(32));
+            scroll.addView(settingsBox);
+            content.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        }
+        render();
+    }
+
+    View addRow() {
         LinearLayout add = new LinearLayout(this);
         add.setGravity(Gravity.CENTER_VERTICAL);
         add.setPadding(dp(12), dp(12), dp(12), dp(4));
         input = new EditText(this);
         input.setHint("@ник, ссылка YouTube, twitch.tv/…, kick.com/…");
         input.setSingleLine(true);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14 * fs);
         input.setTextColor(pal.fg);
         input.setHintTextColor(pal.muted);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -257,58 +407,45 @@ public class MainActivity extends Activity {
         add.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button addBtn = button("Добавить", true);
         addBtn.setOnClickListener(v -> addFromInput());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(8);
-        add.addView(addBtn, lp);
-        root.addView(add);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        listBox.setPadding(dp(12), dp(8), dp(12), dp(24));
-        scroll.addView(listBox);
-        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-
-        // Отступы под строку состояния, панель навигации и клавиатуру.
-        root.setOnApplyWindowInsetsListener((v, ins) -> {
-            int t, b;
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets i = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-                t = i.top;
-                b = i.bottom;
-            } else {
-                t = ins.getSystemWindowInsetTop();
-                b = ins.getSystemWindowInsetBottom();
-            }
-            header.setPadding(dp(16), dp(12) + t, dp(8), dp(14));
-            v.setPadding(0, 0, 0, b);
-            return ins;
-        });
-        setContentView(root);
+        add.addView(addBtn, wrap(8, 0));
+        return add;
     }
 
-    void render() {
-        if (listBox == null) return;
-        List<Channel> channels = Store.channels(this);
-        Map<String, Result> res = Store.results(this);
-        listBox.removeAllViews();
-        timers.clear();
-
-        List<Channel> live = Store.liveSorted(channels, res);
+    void updateStatus(List<Channel> channels, int liveCount) {
+        if (status == null) return;
         long last = Store.lastCheck(this);
         StringBuilder st = new StringBuilder();
-        if (Checker.isRunning()) st.append("Проверяю… · ");
-        st.append("В эфире: ").append(live.size()).append(" из ").append(channels.size())
-                .append(" · каждые ").append(Store.interval(this)).append(" мин.");
+        if (busy != null) st.append(busy).append(" · ");
+        else if (Checker.isRunning()) st.append("Проверяю… · ");
+        st.append("В эфире: ").append(liveCount).append(" из ").append(channels.size())
+                .append(" · каждые ").append(intervalLabel(Store.interval(this)));
         if (last > 0) st.append(" · ").append(Util.hhmm(last));
         if (Bypass.lastUsed(this)) st.append(" · обход блокировок");
         status.setText(st);
+    }
+
+    void render() {
+        if (content == null) return;
+        List<Channel> channels = Store.channels(this);
+        Map<String, Result> res = Store.results(this);
+        List<Channel> live = Store.liveSorted(channels, res);
+        updateStatus(channels, live.size());
+        if (tab == TAB_LIVE) renderLive(channels, res, live);
+        else renderSettings(channels, res);
+    }
+
+    // ---------- вкладка «Эфиры» ----------
+    void renderLive(List<Channel> channels, Map<String, Result> res, List<Channel> live) {
+        if (listBox == null) return;
+        listBox.removeAllViews();
+        timers.clear();
+        agoLabels.clear();
 
         if (channels.isEmpty()) {
             TextView e = text("Добавьте каналы: введите @ник или ссылку на канал YouTube, twitch.tv/ник или kick.com/ник."
+                    + "\n\nПеред добавлением LiveRadar проверяет, что канал существует, — ошибочные ссылки не попадут в список."
                     + "\n\nМожно «Поделиться» ссылкой на канал из приложения YouTube, Twitch или Kick — LiveRadar добавит его сам."
-                    + "\n\nСписок из файла — в меню ⋮ → «Импорт из файла».", 14, pal.muted, false);
+                    + "\n\nСписок из файла, правка и удаление ссылок — на вкладке «Настройки».", 14, pal.muted, false);
             e.setPadding(dp(6), dp(16), dp(6), 0);
             listBox.addView(e);
             return;
@@ -337,9 +474,7 @@ public class MainActivity extends Activity {
             TextView cnt = text(String.valueOf(live.size()), 12, pal.accent, true);
             cnt.setBackground(round(pal.accentFg, 20));
             cnt.setPadding(dp(8), dp(1), dp(8), dp(1));
-            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cl.leftMargin = dp(8);
-            head.addView(cnt, cl);
+            head.addView(cnt, wrap(8, 0));
             View sp = new View(this);
             head.addView(sp, new LinearLayout.LayoutParams(0, 1, 1));
             if (live.size() > 1) {
@@ -358,7 +493,6 @@ public class MainActivity extends Activity {
         il.bottomMargin = dp(14);
         listBox.addView(island, il);
 
-        // Остальные каналы
         List<Channel> rest = new ArrayList<>();
         for (Channel ch : channels) {
             Result r = res.get(ch.key);
@@ -376,7 +510,7 @@ public class MainActivity extends Activity {
                 listBox.addView(item(ch, r == null ? new Result() : r, false));
             }
         }
-        TextView hint = text("Нажмите на канал, чтобы открыть его. Долгое нажатие — удалить.", 11.5f, pal.muted, false);
+        TextView hint = text("Нажмите на канал, чтобы открыть его. Долгое нажатие — изменить или удалить.", 11.5f, pal.muted, false);
         hint.setPadding(dp(4), dp(16), dp(4), 0);
         listBox.addView(hint);
     }
@@ -386,6 +520,13 @@ public class MainActivity extends Activity {
         d.setBackgroundColor(color);
         d.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
         return d;
+    }
+
+    TextView badge(String platform) {
+        TextView badge = text(Palette.platformShort(platform), 9.5f, "kick".equals(platform) ? Color.BLACK : Color.WHITE, true);
+        badge.setBackground(round(Palette.platformColor(platform), 20));
+        badge.setPadding(dp(6), dp(1), dp(6), dp(1));
+        return badge;
     }
 
     View item(final Channel ch, final Result r, boolean inIsland) {
@@ -399,7 +540,7 @@ public class MainActivity extends Activity {
 
         final ImageView av = new ImageView(this);
         av.setImageResource(R.mipmap.ic_launcher);
-        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(44), dp(44));
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(44 * fs), dp(44 * fs));
         al.rightMargin = dp(10);
         row.addView(av, al);
         loadAvatar(av, r.avatar);
@@ -409,11 +550,7 @@ public class MainActivity extends Activity {
 
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView badge = text(Palette.platformShort(ch.platform), 9.5f,
-                "kick".equals(ch.platform) ? Color.BLACK : Color.WHITE, true);
-        badge.setBackground(round(Palette.platformColor(ch.platform), 20));
-        badge.setPadding(dp(6), dp(1), dp(6), dp(1));
-        nameRow.addView(badge);
+        nameRow.addView(badge(ch.platform));
         TextView name = text(r.displayName(ch), 15, fg, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -435,26 +572,82 @@ public class MainActivity extends Activity {
             col.addView(info);
             if (r.startedAt > 0) timers.add(new Object[]{info, pre.toString(), r.startedAt});
             info.setText(pre + (r.startedAt > 0 ? "⏱ " + Util.duration(System.currentTimeMillis() - r.startedAt) : ""));
-        } else {
-            col.addView(text(r.checkedAt > 0 ? "не в эфире" : "ещё не проверялся", 12.5f, muted, false));
+        } else if (r.checkedAt > 0) {
+            col.addView(text("не в эфире", 12.5f, muted, false));
         }
+        // Метка времени последней проверки
+        TextView ago = text(Util.ago(r.checkedAt), 11, muted, false);
+        ago.setAlpha(0.8f);
+        col.addView(ago);
+        agoLabels.add(new Object[]{ago, r.checkedAt});
+
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         row.setOnClickListener(v -> openUrl(r.live && r.url != null ? r.url : ch.pageUrl()));
         row.setOnLongClickListener(v -> {
-            dialog().setTitle("Удалить канал?")
-                    .setMessage(r.displayName(ch) + "\n" + ch.pageUrl())
-                    .setPositiveButton("Удалить", (d, w) -> {
-                        Store.remove(this, ch.key);
-                        Notifier.cancel(this, ch);
-                        render();
-                        LiveWidget.updateAll(this);
-                    })
-                    .setNegativeButton("Отмена", null)
-                    .show();
+            channelActions(ch, r);
             return true;
         });
         return row;
+    }
+
+    void channelActions(final Channel ch, final Result r) {
+        dialog().setTitle(r.displayName(ch))
+                .setItems(new String[]{"Открыть", "Изменить ссылку…", "Удалить"}, (d, w) -> {
+                    if (w == 0) openUrl(r.live && r.url != null ? r.url : ch.pageUrl());
+                    else if (w == 1) editChannel(ch);
+                    else confirmRemove(ch, r);
+                })
+                .show();
+    }
+
+    void confirmRemove(final Channel ch, Result r) {
+        dialog().setTitle("Удалить канал?")
+                .setMessage((r != null ? r.displayName(ch) + "\n" : "") + ch.pageUrl())
+                .setPositiveButton("Удалить", (d, w) -> {
+                    Store.remove(this, ch.key);
+                    Notifier.cancel(this, ch);
+                    render();
+                    LiveWidget.updateAll(this);
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    void editChannel(final Channel ch) {
+        final EditText et = new EditText(this);
+        et.setText(ch.pageUrl());
+        et.setSelectAllOnFocus(true);
+        et.setSingleLine(true);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14 * fs);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog().setTitle("Изменить ссылку")
+                .setMessage("Новая ссылка тоже будет проверена.")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    final String v = et.getText().toString().trim();
+                    if (v.isEmpty()) return;
+                    setBusy("Проверяю ссылку…");
+                    bg.execute(() -> {
+                        final String err = Store.replaceChannel(getApplicationContext(), ch.key, v);
+                        ui.post(() -> {
+                            setBusy(null);
+                            if (err != null) {
+                                dialog().setTitle("Ссылка не сохранена").setMessage(v + "\n\n" + err)
+                                        .setPositiveButton("OK", null).show();
+                            } else {
+                                toast("Ссылка изменена");
+                                LiveWidget.updateAll(this);
+                            }
+                            render();
+                        });
+                    });
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     void loadAvatar(final ImageView iv, final String url) {
@@ -465,12 +658,14 @@ public class MainActivity extends Activity {
             iv.setImageBitmap(c);
             return;
         }
-        bg.execute(() -> {
-            final Bitmap b = Avatars.load(getApplicationContext(), url);
-            if (b != null) ui.post(() -> {
-                if (url.equals(iv.getTag())) iv.setImageBitmap(b);
+        try {
+            bg.execute(() -> {
+                final Bitmap b = Avatars.load(getApplicationContext(), url);
+                if (b != null) ui.post(() -> {
+                    if (url.equals(iv.getTag())) iv.setImageBitmap(b);
+                });
             });
-        });
+        } catch (Exception ignored) { } // экран уже закрыт
     }
 
     void openUrl(String url) {
@@ -485,9 +680,18 @@ public class MainActivity extends Activity {
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
     }
 
+    void setBusy(String s) {
+        busy = s;
+        render();
+    }
+
     void checkNow() {
         if (Store.channels(this).isEmpty()) {
             toast("Сначала добавьте каналы");
+            return;
+        }
+        if (Checker.isRunning()) {
+            toast("Проверка уже идёт");
             return;
         }
         status.setText("Проверяю…");
@@ -496,6 +700,7 @@ public class MainActivity extends Activity {
 
     // ---------- добавление ----------
     void addFromInput() {
+        if (input == null) return;
         String s = input.getText().toString().trim();
         if (s.isEmpty()) return;
         input.setText("");
@@ -507,11 +712,21 @@ public class MainActivity extends Activity {
             toast("Список пуст");
             return;
         }
-        status.setText("Добавляю…");
+        if (busy != null) {
+            toast("Подождите, идёт проверка ссылок");
+            return;
+        }
+        setBusy("Проверяю ссылки…");
         bg.execute(() -> {
-            final Store.AddReport rep = Store.addMany(getApplicationContext(), items, replace);
+            final Store.AddReport rep = Store.addMany(getApplicationContext(), items, replace,
+                    (done, total) -> ui.post(() -> {
+                        busy = "Проверяю ссылки: " + done + " из " + total;
+                        render();
+                    }));
             ui.post(() -> {
+                busy = null;
                 render();
+                LiveWidget.updateAll(this);
                 if (showReport || !rep.invalid.isEmpty() || items.size() > 1) {
                     dialog().setTitle("Добавление каналов").setMessage(rep.summary()).setPositiveButton("OK", null).show();
                 } else if (rep.duplicates > 0) {
@@ -519,7 +734,6 @@ public class MainActivity extends Activity {
                 } else if (!rep.added.isEmpty()) {
                     toast("Добавлен: " + rep.added.get(0).label);
                 }
-                if (!rep.added.isEmpty() || replace) Checker.checkAsync(this);
             });
         });
     }
@@ -543,40 +757,37 @@ public class MainActivity extends Activity {
         addAll(found, false, false);
     }
 
-    // ---------- меню ----------
+    // ---------- меню ⋮ ----------
     void showMenu(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
         Menu m = pm.getMenu();
-        m.add(0, 1, 1, "Добавить списком…");
-        m.add(0, 2, 2, "Импорт из файла…");
-        m.add(0, 3, 3, "Экспорт в файл…");
-        m.add(0, 4, 4, "Поделиться списком");
-        m.add(0, 5, 5, "Интервал проверки: " + Store.interval(this) + " мин.");
-        m.add(0, 6, 6, "Сообщать о конце эфира").setCheckable(true).setChecked(Store.notifyEnd(this));
-        m.add(0, 7, 7, "Оформление: " + Palette.NAMES[Math.min(Store.theme(this), Palette.NAMES.length - 1)]);
-        m.add(0, 8, 8, "Добавить виджет на экран");
-        m.add(0, 9, 9, "Работа в фоне…");
-        if (BuildConfig.BYPASS) m.add(0, 10, 10, "Обход блокировок…");
+        int n = 0;
+        for (int i = 0; i < MENU.length; i++) {
+            String key = MENU[i][0];
+            if ("bypass".equals(key) && !BuildConfig.BYPASS) continue;
+            if (!Store.menuItem(this, key)) continue;
+            m.add(0, i, i, MENU[i][1]);
+            n++;
+        }
+        if (n == 0) m.add(0, 7, 7, "Настройки");
         pm.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case 1: batchDialog(); break;
-                case 2: startImport(); break;
-                case 3: startExport(); break;
-                case 4: shareList(); break;
-                case 5: intervalDialog(); break;
-                case 6:
-                    Store.setNotifyEnd(this, !Store.notifyEnd(this));
-                    toast(Store.notifyEnd(this) ? "Буду сообщать о конце эфира" : "Не буду сообщать о конце эфира");
-                    break;
-                case 7: themeDialog(); break;
-                case 8: pinWidget(); break;
-                case 9: backgroundDialog(); break;
-                case 10: bypassDialog(); break;
-                default: return false;
-            }
+            menuAction(MENU[item.getItemId()][0]);
             return true;
         });
         pm.show();
+    }
+
+    void menuAction(String key) {
+        switch (key) {
+            case "batch": batchDialog(); break;
+            case "import": startImport(); break;
+            case "export": startExport(); break;
+            case "share": shareList(); break;
+            case "widget": pinWidget(); break;
+            case "background": backgroundDialog(); break;
+            case "bypass": bypassDialog(); break;
+            default: showTab(TAB_SETTINGS);
+        }
     }
 
     void batchDialog() {
@@ -584,13 +795,14 @@ public class MainActivity extends Activity {
         et.setHint("https://www.youtube.com/@nick1\n@nick2\nhttps://www.twitch.tv/nick3\nkick:nick4");
         et.setMinLines(5);
         et.setGravity(Gravity.TOP);
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * fs);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_VARIATION_URI);
         LinearLayout box = new LinearLayout(this);
         box.setPadding(dp(20), dp(8), dp(20), 0);
         box.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         dialog().setTitle("Добавить списком")
-                .setMessage("По одной ссылке в строке (можно через пробел или запятую). Всё после # — комментарий.")
+                .setMessage("По одной ссылке в строке (можно через пробел или запятую). Всё после # — комментарий. "
+                        + "Каждая ссылка проверяется — несуществующие каналы не добавятся.")
                 .setView(box)
                 .setPositiveButton("Добавить все", (d, w) -> addAll(ChannelInput.split(et.getText().toString()), false, true))
                 .setNegativeButton("Отмена", null)
@@ -649,7 +861,7 @@ public class MainActivity extends Activity {
                 return;
             }
             dialog().setTitle("Импорт: " + items.size() + " строк")
-                    .setMessage("Добавить каналы из файла к текущему списку или заменить список?")
+                    .setMessage("Каждая ссылка будет проверена. Добавить каналы к текущему списку или заменить список?")
                     .setPositiveButton("Добавить", (d, w) -> addAll(items, false, true))
                     .setNeutralButton("Заменить список", (d, w) -> addAll(items, true, true))
                     .setNegativeButton("Отмена", null)
@@ -663,7 +875,10 @@ public class MainActivity extends Activity {
             BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             String line;
-            while ((line = br.readLine()) != null) sb.append(line).append('\n');
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+                if (sb.length() > 1_000_000) break;
+            }
             return sb.toString().replace("﻿", "");
         }
     }
@@ -689,11 +904,16 @@ public class MainActivity extends Activity {
         return ChannelInput.split(text);
     }
 
+    static String intervalLabel(int m) {
+        if (m < 60) return m + " мин.";
+        return m % 60 == 0 ? (m / 60) + " ч." : (m / 60) + " ч " + (m % 60) + " мин.";
+    }
+
     void intervalDialog() {
         String[] labels = new String[INTERVALS.length];
-        int cur = 0;
+        int cur = -1;
         for (int i = 0; i < INTERVALS.length; i++) {
-            labels[i] = INTERVALS[i] < 60 ? INTERVALS[i] + " мин." : (INTERVALS[i] / 60) + " ч.";
+            labels[i] = intervalLabel(INTERVALS[i]) + (INTERVALS[i] < 15 ? "  (в режиме сна — реже)" : "");
             if (INTERVALS[i] == Store.interval(this)) cur = i;
         }
         dialog().setTitle("Проверять каждые")
@@ -702,17 +922,6 @@ public class MainActivity extends Activity {
                     CheckJob.schedule(this);
                     d.dismiss();
                     render();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    void themeDialog() {
-        dialog().setTitle("Оформление")
-                .setSingleChoiceItems(Palette.NAMES, Store.theme(this), (d, w) -> {
-                    Store.setTheme(this, w);
-                    d.dismiss();
-                    recreate();
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
@@ -739,6 +948,7 @@ public class MainActivity extends Activity {
                         .setSingleChoiceItems(Bypass.MODE_NAMES, Bypass.mode(this), (d2, w2) -> {
                             Bypass.setMode(this, w2);
                             d2.dismiss();
+                            render();
                             if (w2 != Bypass.MODE_OFF) checkNow();
                         })
                         .setNegativeButton("Отмена", null).show())
@@ -751,7 +961,7 @@ public class MainActivity extends Activity {
         final EditText et = new EditText(this);
         et.setText(Bypass.customCmd(this));
         et.setHint("например: -d1 -s1+s -r1+s");
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * fs);
         LinearLayout box = new LinearLayout(this);
         box.setPadding(dp(20), dp(8), dp(20), 0);
         box.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -769,7 +979,8 @@ public class MainActivity extends Activity {
 
     void backgroundDialog() {
         dialog().setTitle("Работа в фоне")
-                .setMessage("Android проверяет каналы в фоне не чаще раза в 15 минут, а в режиме экономии энергии — реже."
+                .setMessage("Пока LiveRadar открыт, каналы проверяются точно по расписанию. В фоне Android может "
+                        + "откладывать проверки, особенно в режиме экономии энергии и при интервале меньше 15 минут."
                         + "\n\nЧтобы уведомления приходили вовремя, разрешите LiveRadar работать без ограничений: "
                         + "в списке найдите LiveRadar и выберите «Не экономить» / «Без ограничений»."
                         + "\n\nНа Xiaomi, Huawei, Samsung также включите «Автозапуск» для LiveRadar в настройках телефона.")
@@ -782,6 +993,338 @@ public class MainActivity extends Activity {
                     }
                 })
                 .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    // ---------- вкладка «Настройки» ----------
+    LinearLayout card(String title) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bgd = round(pal.card, 16);
+        bgd.setStroke(dp(1), pal.line);
+        c.setBackground(bgd);
+        c.setPadding(dp(14), dp(12), dp(14), dp(14));
+        TextView t = text(title, 13, pal.accent == pal.bg ? pal.fg : (Palette.contrast(pal.accent, pal.card) >= 3 ? pal.accent : pal.fg), true);
+        t.setLetterSpacing(0.04f);
+        t.setPadding(0, 0, 0, dp(6));
+        c.addView(t);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(12);
+        settingsBox.addView(c, lp);
+        return c;
+    }
+
+    /** Строка настройки: название, пояснение, справа — значение; нажатие — действие. */
+    View settingRow(LinearLayout parent, String title, String sub, String value, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(text(title, 14.5f, pal.fg, false));
+        if (sub != null) col.addView(text(sub, 12, pal.muted, false));
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (value != null) {
+            TextView v = text(value + "  ›", 13.5f, pal.btnOutline, true);
+            row.addView(v);
+        }
+        if (click != null) row.setOnClickListener(click);
+        parent.addView(row);
+        return row;
+    }
+
+    CheckBox check(LinearLayout parent, String title, boolean on) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(title);
+        cb.setChecked(on);
+        cb.setTextColor(pal.fg);
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * fs);
+        cb.setButtonTintList(ColorStateList.valueOf(pal.btn));
+        cb.setPadding(dp(4), dp(6), 0, dp(6));
+        parent.addView(cb);
+        return cb;
+    }
+
+    void renderSettings(List<Channel> channels, Map<String, Result> res) {
+        if (settingsBox == null) return;
+        final int y = scroll != null ? scroll.getScrollY() : 0;
+        settingsBox.removeAllViews();
+
+        // Каналы
+        LinearLayout cc = card("КАНАЛЫ · " + channels.size());
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        Button b1 = button("+ Списком", true);
+        b1.setOnClickListener(v -> batchDialog());
+        Button b2 = button("Импорт", false);
+        b2.setOnClickListener(v -> startImport());
+        Button b3 = button("Экспорт", false);
+        b3.setOnClickListener(v -> startExport());
+        Button b4 = button("Поделиться", false);
+        b4.setOnClickListener(v -> shareList());
+        btns.addView(b1);
+        btns.addView(b2, wrap(6, 0));
+        btns.addView(b3, wrap(6, 0));
+        btns.addView(b4, wrap(6, 0));
+        hs.addView(btns);
+        cc.addView(hs);
+        if (busy != null) {
+            TextView bt = text(busy, 12.5f, pal.muted, false);
+            bt.setPadding(0, dp(8), 0, 0);
+            cc.addView(bt);
+        }
+        if (channels.isEmpty()) {
+            TextView e = text("Список пуст. Добавьте каналы на вкладке «Эфиры» или кнопками выше.", 13, pal.muted, false);
+            e.setPadding(0, dp(10), 0, 0);
+            cc.addView(e);
+        }
+        for (int i = 0; i < channels.size(); i++) {
+            final Channel ch = channels.get(i);
+            final Result r = res.get(ch.key);
+            cc.addView(divider(pal.line));
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout nr = new LinearLayout(this);
+            nr.setGravity(Gravity.CENTER_VERTICAL);
+            nr.addView(badge(ch.platform));
+            TextView nm = text(r != null ? r.displayName(ch) : ch.label, 14, pal.fg, true);
+            nm.setSingleLine(true);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            nm.setPadding(dp(6), 0, 0, 0);
+            nr.addView(nm);
+            col.addView(nr);
+            TextView url = text(ch.pageUrl().replaceFirst("^https://(www\\.)?", ""), 11.5f, pal.muted, false);
+            url.setSingleLine(true);
+            url.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            col.addView(url);
+            TextView ago = text((r != null && r.error != null ? "ошибка: " + r.error + " · " : "")
+                    + Util.ago(r != null ? r.checkedAt : 0), 11, r != null && r.error != null ? pal.err : pal.muted, false);
+            col.addView(ago);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(iconBtn("✎", v -> editChannel(ch)));
+            if (i > 0) row.addView(iconBtn("↑", v -> { Store.move(this, ch.key, -1); render(); }));
+            if (i < channels.size() - 1) row.addView(iconBtn("↓", v -> { Store.move(this, ch.key, 1); render(); }));
+            row.addView(iconBtn("✕", v -> confirmRemove(ch, r)));
+            cc.addView(row);
+        }
+        if (channels.size() > 1) {
+            Button del = button("Удалить все каналы", false);
+            del.setTextColor(pal.err);
+            del.setOnClickListener(v -> dialog().setTitle("Удалить все каналы?")
+                    .setMessage("Будет удалено каналов: " + channels.size() + ". Сначала можно сохранить список кнопкой «Экспорт».")
+                    .setPositiveButton("Удалить все", (d, w) -> {
+                        Store.removeAll(this);
+                        render();
+                        LiveWidget.updateAll(this);
+                    })
+                    .setNegativeButton("Отмена", null).show());
+            cc.addView(del, wrap(0, 10));
+        }
+
+        // Проверка
+        LinearLayout pc = card("ПРОВЕРКА И УВЕДОМЛЕНИЯ");
+        settingRow(pc, "Интервал проверки", "от 5 минут до 3 часов", intervalLabel(Store.interval(this)), v -> intervalDialog());
+        CheckBox endCb = check(pc, "Сообщать о конце эфира", Store.notifyEnd(this));
+        endCb.setOnCheckedChangeListener((v, on) -> Store.setNotifyEnd(this, on));
+        settingRow(pc, "Работа в фоне", "чтобы Android не откладывал проверки", "", v -> backgroundDialog());
+        if (BuildConfig.BYPASS) {
+            settingRow(pc, "Обход блокировок (ByeDPI)", Bypass.status(this), Bypass.MODE_NAMES[Bypass.mode(this)].replace(" (рекомендуется)", ""),
+                    v -> bypassDialog());
+        }
+        settingRow(pc, "Виджет на рабочий стол", "список эфиров с кнопкой обновления", "", v -> pinWidget());
+
+        // Оформление
+        LinearLayout lc = card("ОФОРМЛЕНИЕ");
+        lc.addView(text("Готовые темы", 13, pal.muted, false));
+        HorizontalScrollView ths = new HorizontalScrollView(this);
+        ths.setHorizontalScrollBarEnabled(false);
+        LinearLayout themes = new LinearLayout(this);
+        int curTheme = Store.customColors(this) != null ? -1 : Store.theme(this);
+        for (int i = 0; i < Palette.NAMES.length; i++) {
+            final int idx = i;
+            Button tb = button(Palette.NAMES[i], i == curTheme);
+            GradientDrawable sw = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Palette.PRESETS[i][0], Palette.PRESETS[i][1], Palette.PRESETS[i][3]});
+            sw.setCornerRadius(dp(12));
+            sw.setStroke(dp(i == curTheme ? 3 : 1), i == curTheme ? pal.btn : pal.line);
+            tb.setBackground(sw);
+            tb.setTextColor(Palette.onColor(Palette.PRESETS[i][1]));
+            tb.setShadowLayer(3, 0, 1, 0x66000000);
+            tb.setOnClickListener(v -> {
+                Store.setTheme(this, idx);
+                rebuild();
+            });
+            themes.addView(tb, wrap(i == 0 ? 0 : 6, 0));
+        }
+        ths.addView(themes);
+        LinearLayout.LayoutParams tsl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsl.topMargin = dp(6);
+        tsl.bottomMargin = dp(8);
+        lc.addView(ths, tsl);
+
+        lc.addView(text("Свои цвета" + (curTheme == -1 ? " (выбраны)" : ""), 13, pal.muted, false));
+        final String[] names = {"Фон", "Островок эфиров и шапка", "Фон островка", "Кнопки"};
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            int col = currentColors()[i];
+            LinearLayout row = (LinearLayout) settingRow(lc, names[i], String.format("#%06X", col & 0xFFFFFF), null,
+                    v -> colorDialog(names[idx], currentColors()[idx], c -> {
+                        int[] cs = currentColors();
+                        cs[idx] = c;
+                        Store.setCustomColors(this, cs);
+                        rebuild();
+                    }));
+            View sw = new View(this);
+            GradientDrawable sd = round(col, 10);
+            sd.setStroke(dp(1), pal.line);
+            sw.setBackground(sd);
+            row.addView(sw, new LinearLayout.LayoutParams(dp(40), dp(28)));
+        }
+
+        // Шрифт
+        final TextView fsLabel = text("Размер шрифта: " + Store.fontScale(this) + "%", 14.5f, pal.fg, false);
+        fsLabel.setPadding(0, dp(10), 0, 0);
+        lc.addView(fsLabel);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(9); // 70…160 с шагом 10
+        sb.setProgress((Store.fontScale(this) - 70) / 10);
+        sb.setProgressTintList(ColorStateList.valueOf(pal.btn));
+        sb.setThumbTintList(ColorStateList.valueOf(pal.btn));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int p, boolean user) {
+                fsLabel.setText("Размер шрифта: " + (70 + p * 10) + "%");
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                Store.setFontScale(MainActivity.this, 70 + s.getProgress() * 10);
+                rebuild();
+            }
+        });
+        lc.addView(sb);
+        Button reset = button("Сбросить оформление", false);
+        reset.setOnClickListener(v -> {
+            Store.setTheme(this, 0);
+            Store.setFontScale(this, 100);
+            rebuild();
+        });
+        lc.addView(reset, wrap(0, 8));
+
+        // Меню
+        LinearLayout mc = card("МЕНЮ ⋮");
+        mc.addView(text("Какие пункты показывать в меню ⋮ в шапке:", 13, pal.muted, false));
+        for (String[] it : MENU) {
+            final String key = it[0];
+            if ("bypass".equals(key) && !BuildConfig.BYPASS) continue;
+            CheckBox cb = check(mc, it[1].replace("…", ""), Store.menuItem(this, key));
+            cb.setOnCheckedChangeListener((v, on) -> Store.setMenuItem(this, key, on));
+        }
+
+        // О приложении
+        LinearLayout ac = card("О ПРИЛОЖЕНИИ");
+        ac.addView(text(getString(R.string.app_name) + (BuildConfig.BYPASS ? " — со встроенным обходом блокировок" : ""), 14, pal.fg, true));
+        ac.addView(text("YouTube, Twitch и Kick: кто сейчас в эфире.\ngithub.com/anridro/liveradar"
+                + (BuildConfig.BYPASS ? "\nByeDPI © hufrea, лицензия MIT" : ""), 12.5f, pal.muted, false));
+        TextView gh = text("Открыть страницу проекта", 13.5f, pal.link, true);
+        gh.setPadding(0, dp(8), 0, dp(4));
+        gh.setOnClickListener(v -> openUrl("https://github.com/anridro/liveradar/tree/main/android"));
+        ac.addView(gh);
+        final String crash = Crash.last(this);
+        if (!crash.isEmpty()) {
+            TextView ct = text("Последняя ошибка приложения:", 13, pal.err, true);
+            ct.setPadding(0, dp(10), 0, dp(4));
+            ac.addView(ct);
+            TextView cx = text(crash.length() > 700 ? crash.substring(0, 700) + "…" : crash, 10.5f, pal.muted, false);
+            cx.setTypeface(Typeface.MONOSPACE);
+            cx.setTextIsSelectable(true);
+            ac.addView(cx);
+            LinearLayout cb = new LinearLayout(this);
+            Button copy = button("Скопировать", false);
+            copy.setOnClickListener(v -> {
+                ClipboardManager cm = getSystemService(ClipboardManager.class);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("LiveRadar", crash));
+                toast("Скопировано — пришлите разработчику");
+            });
+            Button clr = button("Очистить", false);
+            clr.setOnClickListener(v -> {
+                Crash.clear(this);
+                render();
+            });
+            cb.addView(copy);
+            cb.addView(clr, wrap(6, 0));
+            ac.addView(cb, wrap(0, 8));
+        }
+        if (scroll != null) scroll.post(() -> scroll.scrollTo(0, y));
+    }
+
+    TextView iconBtn(String s, View.OnClickListener l) {
+        TextView t = text(s, 17, pal.btnOutline, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(9), dp(6), dp(9), dp(6));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    int[] currentColors() {
+        int[] c = Store.customColors(this);
+        if (c != null) return c.clone();
+        return Palette.PRESETS[Math.max(0, Math.min(Palette.PRESETS.length - 1, Store.theme(this)))].clone();
+    }
+
+    interface ColorPick {
+        void picked(int color);
+    }
+
+    void colorDialog(String title, int current, final ColorPick cb) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(6);
+        final AlertDialog[] dlg = new AlertDialog[1];
+        for (final int col : SWATCHES) {
+            View sw = new View(this);
+            GradientDrawable sd = round(col, 10);
+            sd.setStroke(dp(col == current ? 3 : 1), col == current ? 0xFF4C8DFF : 0x55888888);
+            sw.setBackground(sd);
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = dp(38);
+            lp.height = dp(38);
+            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            sw.setOnClickListener(v -> {
+                if (dlg[0] != null) dlg[0].dismiss();
+                cb.picked(col);
+            });
+            grid.addView(sw, lp);
+        }
+        box.addView(grid);
+        final EditText hex = new EditText(this);
+        hex.setHint("или код цвета, например #E0182D");
+        hex.setText(String.format("#%06X", current & 0xFFFFFF));
+        hex.setSingleLine(true);
+        box.addView(hex);
+        dlg[0] = dialog().setTitle(title)
+                .setView(box)
+                .setPositiveButton("Применить код", (d, w) -> {
+                    String v = hex.getText().toString().trim().replace("#", "");
+                    try {
+                        if (v.length() == 3) v = "" + v.charAt(0) + v.charAt(0) + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2);
+                        if (v.length() != 6) throw new NumberFormatException();
+                        cb.picked(0xFF000000 | Integer.parseInt(v.toUpperCase(Locale.ROOT), 16));
+                    } catch (NumberFormatException e) {
+                        toast("Неверный код цвета");
+                    }
+                })
+                .setNegativeButton("Отмена", null)
                 .show();
     }
 }

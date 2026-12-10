@@ -16,6 +16,10 @@ public final class Http {
     public static final String UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
     static final int TIMEOUT = 20000;
+    /** Общий срок на весь запрос: при «замедленном» интернете страница может грузиться бесконечно. */
+    static final long DEADLINE = 45000;
+    /** Больше не читаем (страница YouTube ~1–2 МБ). */
+    static final int MAX_BYTES = 6 * 1024 * 1024;
 
     /** Прокси на время проверки (обход блокировок); null — напрямую. */
     public static volatile java.net.Proxy proxy;
@@ -66,11 +70,18 @@ public final class Http {
             }
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) throw new StatusException(code);
+            long until = System.currentTimeMillis() + DEADLINE;
             try (InputStream in = c.getInputStream()) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream(65536);
                 byte[] buf = new byte[16384];
                 int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    if (out.size() > MAX_BYTES) throw new IOException("слишком большой ответ");
+                    if (System.currentTimeMillis() > until) {
+                        throw new java.net.SocketTimeoutException("сеть слишком медленная");
+                    }
+                }
                 return out.toByteArray();
             }
         } finally {
