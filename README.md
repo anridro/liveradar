@@ -5,6 +5,8 @@
 > 📥 **Как установить — пошаговая инструкция: [INSTALL.md](INSTALL.md)**
 > (Chrome, Edge, Яндекс, Opera · Firefox · Android · сервер на NAS с Telegram)
 
+> 🌐 **Попробовать без установки: [anridro.github.io/liveradar](https://anridro.github.io/liveradar/)**
+
 Проект состоит из нескольких независимых частей — выберите нужную:
 
 | Папка | Что это | Где работает |
@@ -14,6 +16,7 @@
 | [`nas/`](nas/) | Сервер в Docker + Telegram-бот + веб-страница | На NAS, компьютере с Windows, Raspberry Pi или Android-телефоне — уведомления на телефон ([без NAS](nas/STANDALONE.md)) |
 | [`android/`](android/) | Приложение для Android с виджетом «В эфире» и уведомлениями: **Lite** и **BIG** (со встроенным обходом блокировок ByeDPI) — [скачать APK](https://github.com/anridro/liveradar/releases/latest) | На телефоне, без NAS и компьютера |
 | [`router/`](router/) | Лёгкая версия для роутера: shell-скрипт + Telegram-бот | На роутере с Entware или OpenWrt (Keenetic, ASUS Merlin, OpenWrt) |
+| [`docs/`](docs/) | Веб-страница [anridro.github.io/liveradar](https://anridro.github.io/liveradar/): попробовать без установки. Twitch и Kick проверяются сразу, YouTube — со своим бесплатным ключом YouTube Data API (инструкция на странице). Список хранится только в вашем браузере, проверка идёт, пока вкладка открыта | В любом браузере, в том числе на телефоне |
 
 ## Возможности
 

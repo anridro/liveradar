@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LiveRadar</title>
+<meta name="description" content="LiveRadar без установки: кто из ваших каналов YouTube, Twitch и Kick сейчас в эфире.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23e0182d'/></svg>">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff,#16171b);--fg:light-dark(#1d1f24,#eceef2);--muted:light-dark(#6b7280,#9aa1ad);--line:light-dark(#e6e6e6,#2c2f36);
+  --card:light-dark(#f5f5f5,#1f2127);--input:light-dark(#fff,#1b1d22);--link:light-dark(#0b62c4,#7db5ff);
+  --accent:#e0182d;--accent-soft:#f08c96;--island:light-dark(#fff4f5,#2a1a1d);--island-line:light-dark(#f3c6cb,#4a2a30);
+  --frame:light-dark(#f3dfe1,#0e0f12);--err:light-dark(#b00020,#ff7b8a);--ok:light-dark(#137a3a,#6fd69a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+html{background:var(--frame)}
+body{margin:0 auto;max-width:760px;min-height:100vh;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:24px 20px 40px}
+@media(min-width:800px){body{margin:24px auto;min-height:0;border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.12)}}
+a{color:var(--link)}
+h1{margin:0;font-size:26px;display:flex;align-items:center;gap:10px}
+h1 .dot{width:14px;height:14px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 25%,transparent)}
+.sub{color:var(--muted);margin:4px 0 18px}
+form,.row-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input[type=text],input[type=password],select,textarea{font:inherit;background:var(--input);color:var(--fg);border:1.5px solid var(--line);border-radius:10px;padding:9px 12px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+#inp{flex:1 1 260px}
+textarea{width:100%;min-height:120px;resize:vertical}
+button{font:inherit;cursor:pointer;padding:9px 16px;border-radius:12px;background:color-mix(in srgb,var(--accent) 10%,var(--bg));color:var(--accent);border:1.5px solid var(--accent)}
+button.pri{background:linear-gradient(135deg,var(--accent),var(--accent-soft));color:#fff;border-color:transparent}
+button:disabled{opacity:.5;cursor:default}
+button.del{background:none;border:0;color:var(--muted);padding:4px 8px;margin-left:auto;align-self:center}
+button.del:hover{color:var(--err)}
+.row-tools{margin:12px 0 16px}
+#status{color:var(--muted);font-size:14px;flex:1 1 200px}
+.island{border:2px solid var(--accent);border-radius:16px;background:var(--island);overflow:hidden;margin:0 0 14px;box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 22%,transparent)}
+.island.empty{border:1.5px dashed var(--line);background:var(--card);box-shadow:none}
+.island-head{display:flex;align-items:center;gap:8px;padding:9px 14px;background:linear-gradient(135deg,var(--accent),var(--accent-soft));color:#fff;font-weight:700}
+.island.empty .island-head{background:none;color:var(--muted);font-weight:600}
+.island-count{background:#fff;color:var(--accent);border-radius:999px;padding:0 8px;font-size:12px;line-height:18px}
+.none{margin:0;padding:0 14px 12px;color:var(--muted);font-size:14px}
+ul{list-style:none;margin:0;padding:0}
+li.row{display:flex;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.island li.row{border-color:var(--island-line)}
+li.row:last-child{border-bottom:0}
+.avatar{width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;background:var(--card);display:grid;place-items:center;font-weight:700;color:var(--muted)}
+.body{min-width:0;flex:1}
+.meta a{font-weight:600;text-decoration:none}
+.title{margin:2px 0;overflow-wrap:anywhere}
+.category{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.viewers{color:var(--accent);font-weight:600}
+.pf{font-size:11px;border-radius:6px;padding:1px 6px;margin-left:4px;color:#fff;vertical-align:1px}
+.pf.youtube{background:#e0182d}.pf.twitch{background:#9146ff}.pf.kick{background:#2a9d34}
+.rest-title{font-size:12px;color:var(--muted);margin:18px 2px 6px;text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+#rest{border:1.5px solid var(--line);border-radius:16px;overflow:hidden}
+.muted{color:var(--muted)}.err{color:var(--err)}.ok{color:var(--ok)}
+#settings{border:1.5px solid var(--line);border-radius:16px;padding:6px 16px 16px;margin:16px 0}
+#settings h2{font-size:17px;margin:14px 0 6px}
+#settings p{margin:6px 0;font-size:14px}
+details{margin:8px 0;font-size:14px}
+details ol{padding-left:20px;margin:6px 0}
+.small{font-size:13px}
+footer{margin-top:24px;color:var(--muted);font-size:13px;line-height:1.55}
+footer b{color:var(--fg)}
+</style>
+</head>
+<body>
+<h1><span class="dot"></span>LiveRadar</h1>
+<p class="sub">Кто из ваших каналов YouTube, Twitch и Kick сейчас в эфире. Попробуйте без установки.</p>
+
+<form id="add" autocomplete="off">
+  <input id="inp" type="text" placeholder="Ссылка на канал, @ник YouTube, twitch:ник или kick:ник" aria-label="Канал">
+  <button class="pri" type="submit">Добавить</button>
+</form>
+<div class="row-tools">
+  <button id="check" type="button">Проверить</button>
+  <select id="every" aria-label="Как часто проверять"></select>
+  <button id="setbtn" type="button">Настройки</button>
+  <span id="status" role="status"></span>
+</div>
+
+<section id="settings" hidden>
+  <h2>YouTube: ключ API <span id="hasKey" class="muted"></span></h2>
+  <p>Twitch и Kick проверяются сразу. YouTube не даёт странице читать свой сайт, поэтому для каналов YouTube нужен бесплатный ключ YouTube Data API. Ключ хранится только в этом браузере.</p>
+  <div class="row-tools" style="margin:8px 0"><input id="key" type="password" placeholder="AIza…" style="flex:1 1 260px" aria-label="Ключ YouTube API"><button id="keysave" type="button">Сохранить ключ</button></div>
+  <p id="quota" class="muted"></p>
+  <details><summary>Как получить ключ (около 5 минут)</summary><ol>
+    <li>Откройте <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com</a> и войдите в аккаунт Google. Создайте проект с любым названием.</li>
+    <li>Откройте <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> и нажмите «Включить» (Enable).</li>
+    <li>Откройте <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Учётные данные</a> → «Создать учётные данные» → «Ключ API».</li>
+    <li>Рекомендуется нажать «Изменить ключ» и в «Ограничениях для приложений» выбрать «Веб-сайты», добавив <code>anridro.github.io/*</code>, а в «Ограничениях API» оставить только YouTube Data API v3. Тогда ключ не сработает ни на каком другом сайте.</li>
+    <li>Скопируйте ключ и вставьте в поле выше.</li>
+  </ol><p>Ключ бесплатный: Google даёт 10 000 единиц квоты в сутки, одна проверка канала стоит около 1,2 единицы.</p></details>
+  <h2>Прочее</h2>
+  <p><label><input id="notify" type="checkbox"> Уведомлять, когда канал выходит в эфир (пока вкладка открыта)</label></p>
+  <p>Тема: <select id="theme" aria-label="Тема"><option value="auto">как в системе</option><option value="light">светлая</option><option value="dark">тёмная</option></select></p>
+  <h2>Список каналов</h2>
+  <p class="small muted">По каналу в строке. Можно скопировать, чтобы перенести в расширение, приложение или другой браузер, или вставить свой список.</p>
+  <textarea id="list" spellcheck="false" aria-label="Список каналов"></textarea>
+  <div class="row-tools" style="margin:8px 0 0"><button id="listsave" type="button">Заменить список</button></div>
+</section>
+
+<div id="live" class="island empty"></div>
+<p id="restTitle" class="rest-title">Остальные каналы</p>
+<ul id="rest"></ul>
+
+<footer>
+  <p><b>Как это устроено.</b> Страница — один HTML-файл без сервера и аккаунтов. Список каналов, ключ и настройки хранятся только в этом браузере: у каждого, кто открыл ссылку, свой список, на другом устройстве он будет свой. Запросы идут из вашего браузера прямо к Twitch, Kick и YouTube API. Проверка работает, пока вкладка открыта.</p>
+  <p><b>Постоянно и в фоне</b> следят за эфирами расширение для Chrome и Firefox, приложение для Android с виджетом и версия для NAS с Telegram-ботом; YouTube там работает без ключа. Скачать: <a href="https://github.com/anridro/liveradar/releases/latest">выпуски LiveRadar</a>, описание — <a href="https://github.com/anridro/liveradar">github.com/anridro/liveradar</a>.</p>
+</footer>
+<script>
+/* Twitch и Kick: тот же код, что в расширении (extension/platforms.js). */
+(function (root) {
+  'use strict';
+
+  const TWITCH_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // публичный Client-ID сайта twitch.tv
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
+
+  const PLATFORM_NAMES = { youtube: 'YouTube', twitch: 'Twitch', kick: 'Kick' };
+
+  const TWITCH_LOGIN_RE = /^[a-z0-9_]{2,25}$/i;
+  const KICK_SLUG_RE = /^[a-z0-9_-]{2,40}$/i;
+  // Служебные разделы сайтов, которые не являются каналами.
+  const TWITCH_RESERVED = new Set(['directory', 'videos', 'settings', 'search', 'p', 'downloads', 'jobs',
+    'subscriptions', 'inventory', 'wallet', 'drops', 'friends', 'messages', 'turbo', 'prime', 'store', 'login', 'signup']);
+  const KICK_RESERVED = new Set(['categories', 'category', 'browse', 'following', 'search', 'settings',
+    'dashboard', 'video', 'videos', 'clips', 'login', 'signup', 'terms-of-service', 'privacy-policy']);
+
+  function twitchEntry(login) {
+    const l = login.toLowerCase();
+    return { platform: 'twitch', key: `twitch:${l}`, label: `twitch/${l}`, url: `https://www.twitch.tv/${l}` };
+  }
+  function kickEntry(slug) {
+    const s = slug.toLowerCase();
+    return { platform: 'kick', key: `kick:${s}`, label: `kick/${s}`, url: `https://kick.com/${s}` };
+  }
+
+  // Распознаёт ссылку/запись Twitch или Kick. Для остального возвращает null.
+  function parsePlatformInput(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+
+    const pref = s.match(/^(twitch|tw|kick)\s*[:/]\s*@?([^\s/]+)$/i);
+    if (pref) {
+      const name = pref[2];
+      if (/^(twitch|tw)$/i.test(pref[1])) return TWITCH_LOGIN_RE.test(name) ? twitchEntry(name) : null;
+      return KICK_SLUG_RE.test(name) ? kickEntry(name) : null;
+    }
+
+    if (!/(^|\.)(twitch\.tv|kick\.com)(\/|$)/i.test(s.replace(/^https?:\/\//i, ''))) return null;
+    let u;
+    try { u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s); } catch { return null; }
+    const host = u.hostname.toLowerCase();
+    const first = (u.pathname.split('/').filter(Boolean)[0] || '').replace(/^@/, '');
+
+    if (host === 'twitch.tv' || host.endsWith('.twitch.tv')) {
+      if (!first || TWITCH_RESERVED.has(first.toLowerCase()) || !TWITCH_LOGIN_RE.test(first)) return null;
+      return twitchEntry(first);
+    }
+    if (host === 'kick.com' || host.endsWith('.kick.com')) {
+      if (!first || KICK_RESERVED.has(first.toLowerCase()) || !KICK_SLUG_RE.test(first)) return null;
+      return kickEntry(first);
+    }
+    return null;
+  }
+
+  function platformOf(ch) {
+    if (ch.platform) return ch.platform;
+    if (/^twitch:/.test(ch.key)) return 'twitch';
+    if (/^kick:/.test(ch.key)) return 'kick';
+    return 'youtube';
+  }
+
+  // ---------- Twitch ----------
+  function twitchQuery(login) {
+    return `query { user(login: ${JSON.stringify(login)}) { login displayName profileImageURL(width: 150) ` +
+      `broadcastSettings { title } stream { id createdAt viewersCount game { displayName } } } }`;
+  }
+
+  function parseTwitchGql(json, login) {
+    const body = Array.isArray(json) ? json[0] : json;
+    if (!body || !body.data) {
+      const msg = body?.errors?.[0]?.message || body?.message || 'нет данных';
+      throw new Error('Twitch: ' + msg);
+    }
+    const u = body.data.user;
+    if (!u) throw new Error('Twitch: канал не найден');
+    const st = u.stream;
+    const t = st?.createdAt ? Date.parse(st.createdAt) : NaN;
+    const name = u.displayName || u.login || login;
+    return {
+      platform: 'twitch',
+      live: !!st,
+      avatar: u.profileImageURL || null,
+      handle: name,
+      channelTitle: name,
+      title: u.broadcastSettings?.title || '',
+      viewers: st && st.viewersCount != null ? Number(st.viewersCount).toLocaleString('ru-RU') : null,
+      startedAt: Number.isFinite(t) ? t : null,
+      videoId: st ? `tw-${st.id}` : null,
+      category: st?.game?.displayName || null,
+      url: `https://www.twitch.tv/${(u.login || login).toLowerCase()}`,
+      thumbnail: st ? `https://static-cdn.jtvnw.net/previews-ttv/live_user_${(u.login || login).toLowerCase()}-1280x720.jpg` : null,
+    };
+  }
+
+  // Запасной способ: страница канала содержит JSON-LD с isLiveBroadcast.
+  function parseTwitchPage(html, login) {
+    const live = /"isLiveBroadcast"\s*:\s*true/.test(html);
+    const start = html.match(/"startDate"\s*:\s*"([^"]+)"/);
+    const title = html.match(/<meta property="og:description" content="([^"]*)"/);
+    const t = start ? Date.parse(start[1]) : NaN;
+    return {
+      platform: 'twitch',
+      live,
+      avatar: (html.match(/<meta property="og:image" content="([^"]+)"/) || [])[1] || null,
+      handle: login,
+      channelTitle: login,
+      title: live && title ? title[1] : '',
+      viewers: null,
+      startedAt: live && Number.isFinite(t) ? t : null,
+      videoId: live ? `tw-${login}-${start ? start[1] : 'live'}` : null,
+      category: null,
+      url: `https://www.twitch.tv/${login}`,
+      thumbnail: live ? `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-1280x720.jpg` : null,
+    };
+  }
+
+  async function checkTwitch(login, opts) {
+    const { fetch: f, timeoutMs = 20000 } = opts;
+    let gqlError;
+    try {
+      const res = await f('https://gql.twitch.tv/gql', {
+        method: 'POST',
+        headers: { 'Client-Id': TWITCH_CLIENT_ID, 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({ query: twitchQuery(login) }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) throw new Error('Twitch: HTTP ' + res.status);
+      return parseTwitchGql(await res.json(), login);
+    } catch (e) {
+      if (/канал не найден/.test(e.message)) throw e;
+      gqlError = e;
+    }
+    // GQL не ответил — пробуем страницу канала.
+    try {
+      const res = await f(`https://www.twitch.tv/${login}`, {
+        headers: { 'User-Agent': UA, 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return parseTwitchPage(await res.text(), login);
+    } catch {
+      throw gqlError;
+    }
+  }
+
+  // ---------- Kick ----------
+  // Kick отдаёт время то как ISO, то как "2026-12-09 15:00:00" (UTC).
+  function parseKickTime(s) {
+    if (!s) return null;
+    let v = String(s).trim();
+    if (!/[zZ]|[+-]\d\d:?\d\d$/.test(v)) v = v.replace(' ', 'T') + 'Z';
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : null;
+  }
+
+  // Ответ внутреннего API kick.com/api/v2/channels/<slug>
+  function parseKickV2(j, slug) {
+    if (!j || typeof j !== 'object' || (!j.slug && !j.user)) throw new Error('Kick: неожиданный ответ');
+    const ls = j.livestream && j.livestream.is_live !== false ? j.livestream : null;
+    const name = j.user?.username || j.slug || slug;
+    return {
+      platform: 'kick',
+      live: !!ls,
+      avatar: j.user?.profile_pic || null,
+      handle: name,
+      channelTitle: name,
+      title: ls?.session_title || '',
+      viewers: ls && ls.viewer_count != null ? Number(ls.viewer_count).toLocaleString('ru-RU') : null,
+      startedAt: ls ? parseKickTime(ls.start_time || ls.created_at) : null,
+      videoId: ls ? `kick-${ls.id ?? ls.start_time}` : null,
+      category: ls?.categories?.[0]?.name || null,
+      url: `https://kick.com/${(j.slug || slug).toLowerCase()}`,
+      thumbnail: ls?.thumbnail?.url || ls?.thumbnail?.src || null,
+    };
+  }
+
+  // Ответ официального API api.kick.com/public/v1/channels?slug=<slug>
+  function parseKickOfficial(j, slug) {
+    const c = j?.data?.[0];
+    if (!c) throw new Error('Kick: канал не найден');
+    const st = c.stream && c.stream.is_live ? c.stream : null;
+    return {
+      platform: 'kick',
+      live: !!st,
+      broadcasterId: c.broadcaster_user_id || null,
+      handle: c.slug || slug,
+      channelTitle: c.slug || slug,
+      title: st ? (c.stream_title || '') : '',
+      viewers: st && st.viewer_count != null ? Number(st.viewer_count).toLocaleString('ru-RU') : null,
+      startedAt: st ? parseKickTime(st.start_time) : null,
+      // Идентификатор эфира: канал + минута начала (устойчиво к разной точности времени).
+      videoId: st ? `kick-${c.broadcaster_user_id}-${Math.floor((parseKickTime(st.start_time) || 0) / 60000)}` : null,
+      category: st ? (c.category?.name || null) : null,
+      url: `https://kick.com/${(c.slug || slug).toLowerCase()}`,
+      thumbnail: st?.thumbnail || null,
+    };
+  }
+
+  /**
+   * opts.fetch     — функция fetch
+   * opts.credentials — для расширения 'include' (куки браузера помогают пройти Cloudflare)
+   * opts.getKickToken — (необязательно) async () => токен официального API
+   */
+  async function checkKick(slug, opts) {
+    const { fetch: f, timeoutMs = 20000, credentials, getKickToken, prevAvatar, prevHandle } = opts;
+
+    if (getKickToken) {
+      const token = await getKickToken();
+      if (token) {
+        const auth = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
+        const res = await f(`https://api.kick.com/public/v1/channels?slug=${encodeURIComponent(slug)}`, {
+          headers: auth, signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) throw new Error('Kick API: HTTP ' + res.status);
+        const r = parseKickOfficial(await res.json(), slug);
+        r.avatar = prevAvatar || null;
+        if (prevHandle) { r.handle = prevHandle; r.channelTitle = prevHandle; }
+        if (!r.avatar && r.broadcasterId) {
+          try {
+            const ur = await f(`https://api.kick.com/public/v1/users?id=${r.broadcasterId}`, {
+              headers: auth, signal: AbortSignal.timeout(timeoutMs),
+            });
+            if (ur.ok) {
+              const u = (await ur.json())?.data?.[0];
+              if (u?.profile_picture) r.avatar = u.profile_picture;
+              if (u?.name) { r.handle = u.name; r.channelTitle = u.name; }
+            }
+          } catch { /* аватар не обязателен */ }
+        }
+        delete r.broadcasterId;
+        return r;
+      }
+    }
+
+    const res = await f(`https://kick.com/api/v2/channels/${encodeURIComponent(slug)}`, {
+      headers: { Accept: 'application/json', 'User-Agent': UA },
+      credentials,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status === 404) throw new Error('Kick: канал не найден');
+    if (res.status === 403 || res.status === 429) {
+      throw new Error(`Kick: доступ закрыт (HTTP ${res.status})`);
+    }
+    if (!res.ok) throw new Error('Kick: HTTP ' + res.status);
+    const text = await res.text();
+    let j;
+    try { j = JSON.parse(text); } catch { throw new Error('Kick: доступ закрыт (проверка Cloudflare)'); }
+    return parseKickV2(j, slug);
+  }
+
+  async function checkPlatform(ch, opts) {
+    const p = platformOf(ch);
+    const name = ch.key.split(':')[1];
+    if (p === 'twitch') return checkTwitch(name, opts);
+    if (p === 'kick') return checkKick(name, opts);
+    throw new Error('неизвестная платформа');
+  }
+
+  const api = {
+    PLATFORM_NAMES, parsePlatformInput, platformOf, checkPlatform, checkTwitch, checkKick,
+    parseTwitchGql, parseTwitchPage, parseKickV2, parseKickOfficial, parseKickTime,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Platforms = api;
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>
+/* LiveRadar: веб-страница. Всё хранится в этом браузере (localStorage), запросы идут прямо из браузера:
+   Twitch и Kick — к их сайтам, YouTube — к YouTube Data API с ключом пользователя
+   (сам youtube.com браузер странице читать не даёт). */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const load = (k, d) => { try { const v = localStorage.getItem('lr.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem('lr.' + k, JSON.stringify(v)); } catch (e) {} };
+
+const DEMO = ['@NASA', 'twitch:shroud', 'kick:xqc'];
+let channels = load('channels', null);
+let state = load('state', {});       // key → результат последней проверки
+let yt = load('yt', {});             // key → {id, uploads, title, avatar} для YouTube
+let ytKey = load('ytkey', '');
+let every = load('every', 5), timer = null, running = false;
+
+/* ---------- ввод ---------- */
+const HANDLE_RE = /^[\p{L}\p{N}_.\-·]{1,100}$/u, CHANNEL_ID_RE = /^UC[\w-]{22}$/;
+const ytHandle = h => { h = '@' + h.replace(/^@/, ''); return { key: h, label: h, url: 'https://www.youtube.com/' + encodeURIComponent(h).replace(/^%40/, '@') + '/streams' }; };
+const ytId = id => ({ key: 'channel/' + id, label: 'channel/' + id, url: 'https://www.youtube.com/channel/' + id + '/streams' });
+function parse(raw) {
+  const s = String(raw || '').trim(); if (!s) return null;
+  const other = Platforms.parsePlatformInput(s); if (other) return other;
+  if (CHANNEL_ID_RE.test(s)) return ytId(s);
+  if (/^https?:\/\//i.test(s) || /(^|\.)youtube\.com\//i.test(s)) {
+    try {
+      const u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s);
+      if (!/(^|\.)youtube\.com$/i.test(u.hostname)) return null;
+      const parts = u.pathname.split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch (e) { return p; } });
+      const at = parts.find(p => p.startsWith('@')); if (at && HANDLE_RE.test(at.slice(1))) return ytHandle(at);
+      const ci = parts.indexOf('channel'); if (ci !== -1 && CHANNEL_ID_RE.test(parts[ci + 1] || '')) return ytId(parts[ci + 1]);
+      if ((parts[0] === 'c' || parts[0] === 'user') && parts[1]) return { ...ytHandle(parts[1]), legacy: parts[0] };
+    } catch (e) {}
+    return null;
+  }
+  const nick = s.replace(/^@/, ''); return HANDLE_RE.test(nick) ? ytHandle(nick) : null;
+}
+if (!Array.isArray(channels)) channels = DEMO.map(parse).filter(Boolean);
+const platform = ch => Platforms.platformOf(ch);
+
+/* ---------- YouTube Data API ---------- */
+const YT = 'https://www.googleapis.com/youtube/v3/';
+async function ytGet(path, params) {
+  const q = new URLSearchParams({ ...params, key: ytKey });
+  let r; try { r = await fetch(YT + path + '?' + q, { signal: AbortSignal.timeout(20000) }); } catch (e) { throw new Error('YouTube API: нет связи'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const reason = j.error?.errors?.[0]?.reason || '';
+    if (reason === 'quotaExceeded') throw new Error('YouTube API: дневной лимит ключа исчерпан, проверка возобновится завтра');
+    if (/keyInvalid|API key not valid/i.test(reason + (j.error?.message || ''))) throw new Error('YouTube API: ключ недействителен');
+    if (r.status === 403) throw new Error('YouTube API: доступ запрещён (включите YouTube Data API v3 для ключа)');
+    if (r.status === 404) { const e = new Error('YouTube: не найдено'); e.nf = 1; throw e; }
+    throw new Error('YouTube API: ошибка ' + r.status);
+  }
+  return j;
+}
+async function ytResolve(ch) {
+  if (yt[ch.key]) return yt[ch.key];
+  const p = { part: 'snippet,contentDetails' };
+  if (ch.key.startsWith('channel/')) p.id = ch.key.slice(8);
+  else if (ch.legacy === 'user') p.forUsername = ch.key.slice(1);
+  else p.forHandle = ch.key;
+  const j = await ytGet('channels', p);
+  const c = j.items && j.items[0]; if (!c) throw new Error('YouTube: канал не найден');
+  yt[ch.key] = { id: c.id, uploads: c.contentDetails?.relatedPlaylists?.uploads || 'UU' + c.id.slice(2), title: c.snippet?.title || ch.label, avatar: c.snippet?.thumbnails?.default?.url || null };
+  save('yt', yt);
+  return yt[ch.key];
+}
+/* Проверка всех каналов YouTube: по одному запросу на канал (последние ролики канала, 1 ед. квоты)
+   и один общий запрос на до 50 роликов (1 ед.). Эфир виден по liveBroadcastContent = live. */
+async function ytCheckAll(list) {
+  const out = {};
+  if (!ytKey) { for (const ch of list) out[ch.key] = { error: 'нужен ключ YouTube API (раздел «Настройки»)', needKey: true }; return out; }
+  const info = {}, vids = {};
+  await pool(list, async ch => {
+    try {
+      const c = info[ch.key] = await ytResolve(ch);
+      const j = await ytGet('playlistItems', { part: 'contentDetails', playlistId: c.uploads, maxResults: 10 });
+      vids[ch.key] = (j.items || []).map(i => i.contentDetails?.videoId).filter(Boolean);
+    } catch (e) { out[ch.key] = { error: e.nf ? 'YouTube: у канала нет роликов' : e.message }; if (/лимит|ключ/.test(e.message)) throw e; }
+  });
+  const all = [...new Set(Object.values(vids).flat())], byId = {};
+  for (let i = 0; i < all.length; i += 50) {
+    const j = await ytGet('videos', { part: 'snippet,liveStreamingDetails', id: all.slice(i, i + 50).join(',') });
+    for (const v of j.items || []) byId[v.id] = v;
+  }
+  for (const ch of list) {
+    if (out[ch.key]) continue;
+    const c = info[ch.key], vs = (vids[ch.key] || []).map(id => byId[id]).filter(Boolean);
+    const live = vs.find(v => v.snippet?.liveBroadcastContent === 'live');
+    const up = vs.filter(v => v.snippet?.liveBroadcastContent === 'upcoming' && v.liveStreamingDetails?.scheduledStartTime)
+      .sort((a, b) => Date.parse(a.liveStreamingDetails.scheduledStartTime) - Date.parse(b.liveStreamingDetails.scheduledStartTime))[0];
+    const base = { platform: 'youtube', avatar: c.avatar, handle: c.title, channelTitle: c.title, url: ch.url };
+    if (live) {
+      const d = live.liveStreamingDetails || {};
+      out[ch.key] = { ...base, live: true, title: live.snippet.title, url: 'https://www.youtube.com/watch?v=' + live.id, videoId: live.id,
+        viewers: d.concurrentViewers != null ? Number(d.concurrentViewers).toLocaleString('ru-RU') : null,
+        startedAt: d.actualStartTime ? Date.parse(d.actualStartTime) : null, thumbnail: live.snippet.thumbnails?.medium?.url || null };
+    } else out[ch.key] = { ...base, live: false, upcoming: up ? { title: up.snippet.title, at: Date.parse(up.liveStreamingDetails.scheduledStartTime), url: 'https://www.youtube.com/watch?v=' + up.id } : null };
+  }
+  return out;
+}
+async function pool(list, fn, n = 6) { for (let i = 0; i < list.length; i += n) await Promise.all(list.slice(i, i + n).map(fn)); }
+
+/* ---------- проверка ---------- */
+async function checkAll(onlyKeys, note) {
+  if (running) return; running = true;
+  const list = channels.filter(c => !onlyKeys || onlyKeys.includes(c.key));
+  $('status').textContent = 'Проверяю ' + list.length + ' каналов…'; $('check').disabled = true;
+  const prev = Object.fromEntries(Object.entries(state).map(([k, v]) => [k, !!v.live]));
+  const res = {};
+  const ytList = list.filter(c => platform(c) === 'youtube'), other = list.filter(c => platform(c) !== 'youtube');
+  const tasks = [pool(other, async ch => {
+    try { res[ch.key] = await Platforms.checkPlatform(ch, { fetch: (u, o) => fetch(u, o) }); }
+    catch (e) { res[ch.key] = { error: /Failed to fetch|NetworkError|Load failed/i.test(e.message) ? Platforms.PLATFORM_NAMES[platform(ch)] + ': нет связи' : e.message }; }
+  })];
+  tasks.push(ytCheckAll(ytList).then(r => Object.assign(res, r), e => { for (const ch of ytList) if (!res[ch.key]) res[ch.key] = { error: e.message }; }));
+  await Promise.all(tasks);
+  const now = Date.now(), went = [];
+  for (const ch of list) {
+    const r = res[ch.key] || { error: 'нет ответа' };
+    if (r.error) state[ch.key] = { ...(state[ch.key] || {}), error: r.error, needKey: !!r.needKey, checked: now };
+    else { state[ch.key] = { ...r, checked: now }; if (r.live && !prev[ch.key] && !onlyKeys) went.push(r.channelTitle || ch.label); }
+  }
+  save('state', state); save('last', now);
+  running = false; $('check').disabled = false;
+  const errs = list.filter(c => state[c.key]?.error && !state[c.key]?.needKey).length;
+  $('status').textContent = (note || '') + 'Проверено в ' + new Date(now).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) +
+    '. В эфире: ' + channels.filter(c => state[c.key]?.live).length + (errs ? '. Ошибок: ' + errs : '') + '.';
+  if (went.length) notify(went);
+  render();
+}
+function notify(names) {
+  if (!load('notify', false)) return;
+  try { if ('Notification' in window && Notification.permission === 'granted') new Notification('LiveRadar: в эфире', { body: names.join(', ') }); } catch (e) {}
+}
+function schedule() {
+  clearInterval(timer); timer = null;
+  if (every > 0) timer = setInterval(() => { if (!document.hidden || every >= 5) checkAll(); }, every * 60000);
+  quotaInfo();
+}
+
+/* ---------- вид ---------- */
+const NAMES = Platforms.PLATFORM_NAMES;
+const ago = t => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин'; };
+const when = t => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+function ava(r, ch) {
+  const letter = esc((r?.channelTitle || ch.label).replace(/^[@a-z]+[:/]/i, '').replace(/^@/, '').slice(0, 1).toUpperCase());
+  return r?.avatar ? `<img class="avatar" src="${esc(r.avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<span class="avatar ph">${letter}</span>`;
+}
+function render() {
+  document.documentElement.dataset.theme = load('theme', 'auto');
+  const live = channels.filter(c => state[c.key]?.live).sort((a, b) => (state[b.key].startedAt || 0) - (state[a.key].startedAt || 0));
+  const rest = channels.filter(c => !state[c.key]?.live);
+  document.title = live.length ? '(' + live.length + ') LiveRadar' : 'LiveRadar';
+  $('live').className = 'island' + (live.length ? '' : ' empty');
+  $('live').innerHTML = `<div class="island-head">🔴 Сейчас в эфире ${live.length ? `<span class="island-count">${live.length}</span>` : ''}</div>` +
+    (live.length ? '<ul>' + live.map(ch => { const r = state[ch.key]; return `<li class="row">
+      ${ava(r, ch)}<div class="body"><div class="meta"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.channelTitle || ch.label)}</a> <span class="pf ${platform(ch)}">${NAMES[platform(ch)]}</span></div>
+      <div class="title">${esc(r.title || 'Без названия')}</div>
+      <div class="category">${[r.category, r.viewers != null ? `<span class="viewers">👁 ${esc(r.viewers)}</span>` : '', r.startedAt ? 'в эфире ' + ago(r.startedAt) : ''].filter(Boolean).join(' · ')}</div></div>
+      <button class="del" data-del="${esc(ch.key)}" title="Удалить канал">✕</button></li>`; }).join('') + '</ul>'
+      : '<p class="none">Сейчас никто не в эфире.</p>');
+  $('rest').innerHTML = rest.map(ch => { const r = state[ch.key];
+    const line = !r ? '<span class="muted">ещё не проверялся</span>'
+      : r.needKey ? '<span class="muted">нужен ключ YouTube API, см. «Настройки»</span>'
+      : r.error ? `<span class="err">${esc(r.error)}</span>`
+      : r.upcoming ? `<span class="muted">запланирован эфир ${when(r.upcoming.at)}: <a href="${esc(r.upcoming.url)}" target="_blank" rel="noopener">${esc(r.upcoming.title)}</a></span>`
+      : '<span class="muted">не в эфире</span>';
+    return `<li class="row">${ava(r, ch)}<div class="body"><div class="meta"><a href="${esc(ch.url)}" target="_blank" rel="noopener">${esc(r?.channelTitle || ch.label)}</a> <span class="pf ${platform(ch)}">${NAMES[platform(ch)]}</span></div><div class="category">${line}</div></div>
+      <button class="del" data-del="${esc(ch.key)}" title="Удалить канал">✕</button></li>`; }).join('') || '<li class="muted">Список пуст: добавьте канал выше.</li>';
+  $('restTitle').hidden = !rest.length;
+  $('hasKey').textContent = ytKey ? 'ключ указан' : 'ключ не указан';
+  $('hasKey').className = ytKey ? 'ok' : 'muted';
+}
+function quotaInfo() {
+  const n = channels.filter(c => platform(c) === 'youtube').length;
+  if (!n) { $('quota').textContent = 'Каналов YouTube в списке нет.'; return; }
+  const per = n + Math.ceil(n * 10 / 50), day = every ? Math.round(per * 1440 / every) : 0;
+  $('quota').textContent = `Каналов YouTube: ${n}. Одна проверка тратит около ${per} ед. квоты` + (every ? `, при текущем интервале — около ${day.toLocaleString('ru-RU')} в сутки из 10 000.` : '.') +
+    (day > 10000 ? ' Это больше лимита: выберите интервал побольше.' : '');
+  $('quota').className = day > 10000 ? 'err' : 'muted';
+}
+
+/* ---------- действия ---------- */
+$('add').addEventListener('submit', e => {
+  e.preventDefault();
+  const added = [], bad = [];
+  for (const part of $('inp').value.split(/[\s,]+/).filter(Boolean)) {
+    const ch = parse(part);
+    if (!ch) bad.push(part); else if (!channels.some(c => c.key.toLowerCase() === ch.key.toLowerCase()) && !added.some(c => c.key === ch.key)) added.push(ch);
+  }
+  const note = (added.length ? 'Добавлено: ' + added.length + '. ' : '') + (bad.length ? 'Не распознано: ' + bad.join(', ') + '. ' : added.length ? '' : 'Канал уже в списке.');
+  $('status').textContent = note;
+  if (added.length) { channels = added.concat(channels); save('channels', channels); $('inp').value = ''; render(); quotaInfo(); checkAll(added.map(c => c.key), note); }
+});
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-del]'); if (!d) return;
+  channels = channels.filter(c => c.key !== d.dataset.del); delete state[d.dataset.del]; delete yt[d.dataset.del];
+  save('channels', channels); save('state', state); save('yt', yt); render(); quotaInfo();
+});
+$('check').addEventListener('click', () => checkAll());
+for (const [v, t] of [[0, 'вручную'], [2, 'каждые 2 мин'], [5, 'каждые 5 мин'], [10, 'каждые 10 мин'], [15, 'каждые 15 мин'], [30, 'каждые 30 мин'], [60, 'каждый час']]) $('every').add(new Option(t, v));
+$('every').value = String(every);
+$('every').addEventListener('change', () => { every = +$('every').value; save('every', every); schedule(); });
+$('setbtn').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; if (!$('settings').hidden) { $('key').value = ytKey; $('notify').checked = load('notify', false); $('theme').value = load('theme', 'auto'); $('list').value = channels.map(c => c.url.replace(/\/streams$/, '')).join('\n'); quotaInfo(); } });
+$('keysave').addEventListener('click', () => { ytKey = $('key').value.trim(); save('ytkey', ytKey); render(); $('status').textContent = ytKey ? 'Ключ сохранён в этом браузере. Проверяю…' : 'Ключ удалён.'; if (ytKey) checkAll(); });
+$('notify').addEventListener('change', async () => {
+  let on = $('notify').checked;
+  if (on && 'Notification' in window && Notification.permission !== 'granted') on = (await Notification.requestPermission()) === 'granted';
+  $('notify').checked = on; save('notify', on);
+});
+$('theme').addEventListener('change', () => { save('theme', $('theme').value); render(); });
+$('listsave').addEventListener('click', () => {
+  const next = [];
+  for (const s of $('list').value.split(/[\s,]+/).filter(Boolean)) { const ch = parse(s); if (ch && !next.some(c => c.key.toLowerCase() === ch.key.toLowerCase())) next.push(ch); }
+  channels = next; save('channels', channels);
+  for (const k of Object.keys(state)) if (!next.some(c => c.key === k)) delete state[k];
+  save('state', state); render(); quotaInfo(); checkAll();
+});
+
+render(); schedule();
+if (Date.now() - load('last', 0) > 60000) checkAll();
+</script>
+</body>
+</html>

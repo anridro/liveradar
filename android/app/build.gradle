@@ -3,7 +3,7 @@ plugins {
 }
 
 // Номер версии — один на обе версии и в названии приложения, и в имени APK.
-def appVersion = '1.2.0'
+def appVersion = '1.2.1'
 
 android {
     namespace 'io.github.anridro.liveradar'
@@ -13,24 +13,39 @@ android {
         applicationId 'io.github.anridro.liveradar'
         minSdk 26
         targetSdk 35
-        versionCode 3
+        versionCode 4
         versionName appVersion
     }
 
-    // Ключ подписи лежит в репозитории, чтобы любая сборка ставилась поверх предыдущей.
+    // Ключ подписи в репозитории не хранится. На GitHub он приходит из секретов
+    // ANDROID_KEYSTORE_BASE64 и ANDROID_KEYSTORE_PASSWORD (см. .github/workflows/android.yml),
+    // локально — из файла android/keystore.properties (в .gitignore):
+    //   storeFile=../liveradar-release.p12
+    //   password=…
+    // Без ключа release-сборка подписывается отладочным ключом: такой APK не встанет поверх выпущенного.
+    def ksProps = new Properties()
+    def ksFile = rootProject.file('keystore.properties')
+    if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
+    def ksPath = System.getenv('ANDROID_KEYSTORE_FILE') ?: ksProps['storeFile']
+    def ksPass = System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: ksProps['password']
+    def hasKey = ksPath && ksPass && file(ksPath).exists()
+
     signingConfigs {
-        release {
-            storeFile file('../liveradar-release.keystore')
-            storePassword 'liveradar'
-            keyAlias 'liveradar'
-            keyPassword 'liveradar'
+        if (hasKey) {
+            release {
+                storeFile file(ksPath)
+                storeType 'PKCS12'
+                storePassword ksPass
+                keyAlias 'liveradar'
+                keyPassword ksPass
+            }
         }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            signingConfig hasKey ? signingConfigs.release : signingConfigs.debug
         }
     }
 
