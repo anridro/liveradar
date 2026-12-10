@@ -251,6 +251,52 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Android 10+ отдаёт буфер обмена только окну в фокусе
+        if (hasFocus) ui.postDelayed(this::offerClipboard, 300);
+    }
+
+    /** Если в буфере обмена есть новые ссылки на каналы — предлагаем добавить (один раз на каждый текст). */
+    void offerClipboard() {
+        if (!alive() || busy != null) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence cs = clip.getItemAt(0).coerceToText(this);
+            if (cs == null) return;
+            String text = cs.toString();
+            if (text.trim().isEmpty() || text.length() > 200000) return;
+            int hash = text.hashCode();
+            android.content.SharedPreferences sp = Store.prefs(this);
+            if (sp.getInt("clipOffered", 0) == hash) return;
+            java.util.Set<String> have = new java.util.HashSet<>();
+            for (Channel ch : Store.channels(this)) { have.add(ch.key); have.add(ch.url); }
+            final List<String> fresh = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (String t : ChannelInput.split(text)) {
+                if (!ChannelInput.looksLikeRef(t)) continue;
+                Channel n = ChannelInput.normalize(t);
+                if (n == null) continue;
+                String id = n.key != null ? n.key : n.url;
+                if (id == null || have.contains(id) || (n.url != null && have.contains(n.url)) || !seen.add(id)) continue;
+                fresh.add(t);
+            }
+            sp.edit().putInt("clipOffered", hash).apply();
+            if (fresh.isEmpty()) return;
+            StringBuilder sb = new StringBuilder("В буфере обмена найдено новых ссылок на каналы: " + fresh.size() + "\n");
+            for (int i = 0; i < Math.min(5, fresh.size()); i++) sb.append("\n• ").append(fresh.get(i));
+            if (fresh.size() > 5) sb.append("\n… и ещё ").append(fresh.size() - 5);
+            sb.append("\n\nДобавить их? Каждая ссылка будет проверена.");
+            dialog().setTitle("Добавить из буфера обмена?").setMessage(sb.toString())
+                    .setPositiveButton("Добавить", (d, w) -> addAll(fresh, false, true))
+                    .setNegativeButton("Нет", null).show();
+        } catch (Exception ignored) { }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         if (receiverOn) unregisterReceiver(updated);

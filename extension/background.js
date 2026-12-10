@@ -132,11 +132,15 @@ async function toEntry(raw) {
 
 // Разбор текста: по строке/пробелу/запятой, # — комментарий.
 function splitInput(text) {
+  // строка из нескольких слов: берём только похожее на ссылку/ник — подписи в файле не станут каналами
+  const ref = (t) => /^@|[/.]/.test(t) || /^UC[\w-]{22}$/.test(t) || /^(twitch|tw|kick):./i.test(t);
   return String(text || '')
     .split(/\r?\n/)
     .map((l) => l.replace(/#.*$/, '').trim())
-    .flatMap((l) => l.split(/[\s,;]+/))
-    .filter(Boolean);
+    .flatMap((l) => {
+      const parts = l.split(/[\s,;]+/).filter(Boolean);
+      return parts.length === 1 ? parts : parts.filter(ref);
+    });
 }
 
 async function addMany(rawItems) {

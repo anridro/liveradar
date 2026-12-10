@@ -13,7 +13,7 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.7.3';
 // Файлы программы, которые скачивает автообновление (новая версия может дополнить список).
 const UPDATE_FILES = ['server.js', 'platforms.js', 'index.html'];
 const UPDATE_SOURCE = (process.env.LIVERADAR_SOURCE || 'https://raw.githubusercontent.com/anridro/liveradar/main/nas/app').replace(/\/$/, '');
@@ -211,11 +211,15 @@ async function toEntry(raw) {
 }
 
 function splitInput(text) {
+  // строка из нескольких слов: берём только похожее на ссылку/ник — подписи в файле не станут каналами
+  const ref = (t) => /^@|[/.]/.test(t) || /^UC[\w-]{22}$/.test(t) || /^(twitch|tw|kick):./i.test(t);
   return String(text || '')
     .split(/\r?\n/)
     .map((l) => l.replace(/(^|\s)#.*$/, '').trim())
-    .flatMap((l) => l.split(/[\s,;]+/))
-    .filter(Boolean);
+    .flatMap((l) => {
+      const parts = l.split(/[\s,;]+/).filter(Boolean);
+      return parts.length === 1 ? parts : parts.filter(ref);
+    });
 }
 
 // ---------- Повторы: один канал, добавленный разными ссылками ----------

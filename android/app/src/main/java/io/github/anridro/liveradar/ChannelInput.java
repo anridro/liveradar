@@ -148,8 +148,21 @@ public final class ChannelInput {
         for (String line : text.split("\\r?\\n")) {
             String l = line.replaceAll("#.*$", "").trim();
             if (l.isEmpty()) continue;
-            for (String part : l.split("[\\s,;]+")) if (!part.isEmpty()) out.add(part);
+            String[] parts = l.split("[\\s,;]+");
+            // строка из нескольких слов: берём только то, что похоже на ссылку/ник,
+            // чтобы заголовки и подписи в файле («время стрима») не стали каналами
+            for (String part : parts) {
+                if (part.isEmpty()) continue;
+                if (parts.length == 1 || looksLikeRef(part)) out.add(part);
+            }
         }
         return out;
+    }
+
+    /** Похоже ли слово на ссылку, @ник, twitch:/kick: или id канала. */
+    static boolean looksLikeRef(String t) {
+        return t.startsWith("@") || t.contains("/") || t.contains(".")
+                || CHANNEL_ID_RE.matcher(t).matches()
+                || t.toLowerCase(Locale.ROOT).matches("^(twitch|tw|kick):.+");
     }
 }
