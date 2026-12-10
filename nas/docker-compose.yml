@@ -12,7 +12,7 @@ services:
     ports:
       - "8095:8090"            # веб-интерфейс: http://IP-NAS:8095 (слева — порт на NAS, его и меняйте)
     volumes:
-      - /Volume1/docker/liveradar/app:/app:ro
+      - /Volume1/docker/liveradar/app:/app   # без «:ro»: автообновление заменяет здесь файлы программы
       - /Volume1/docker/liveradar/data:/data
     environment:
       TELEGRAM_BOT_TOKEN: "123456789:ВСТАВЬТЕ_ТОКЕН_ОТ_BOTFATHER"
@@ -24,6 +24,7 @@ services:
       LIVE_BOARD_PIN: "true"   # закреплять табло в чате
       KICK_CLIENT_ID: ""       # нужны, только если Kick блокирует запросы с NAS (см. README)
       KICK_CLIENT_SECRET: ""
+      AUTO_UPDATE: "true"      # ставить новые версии с GitHub самому (иначе — /update в Telegram)
       TZ: "Asia/Tashkent"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]

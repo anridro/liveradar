@@ -22,6 +22,7 @@ services:
       LIVE_BOARD_PIN: "true"             # закреплять табло в чате
       KICK_CLIENT_ID: ""                 # ключ Kick — только если Kick пишет «доступ закрыт»
       KICK_CLIENT_SECRET: ""
+      AUTO_UPDATE: "true"               # ставить новые версии самому, без перезапуска вручную
       TZ: "Asia/Tashkent"
       DATA_DIR: "/data"
       LIVERADAR_SOURCE: "https://raw.githubusercontent.com/anridro/liveradar/main/nas/app"

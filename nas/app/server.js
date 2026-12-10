@@ -13,7 +13,10 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
+// Файлы программы, которые скачивает автообновление (новая версия может дополнить список).
+const UPDATE_FILES = ['server.js', 'platforms.js', 'index.html'];
+const UPDATE_SOURCE = (process.env.LIVERADAR_SOURCE || 'https://raw.githubusercontent.com/anridro/liveradar/main/nas/app').replace(/\/$/, '');
 const REPO = 'https://github.com/anridro/liveradar';
 
 // ---------- Файл настроек config.env (для запуска без Docker) ----------
@@ -57,6 +60,8 @@ const ENV = {
   // Табло «Сейчас в эфире»: одно сообщение, которое бот обновляет после каждой проверки.
   boardMin: process.env.LIVE_BOARD_MIN === undefined || process.env.LIVE_BOARD_MIN === '' ? 2 : Math.max(0, Number(process.env.LIVE_BOARD_MIN) || 0),
   boardPin: !/^(0|false|no)$/i.test(process.env.LIVE_BOARD_PIN || 'true'),
+  // Автообновление: новая версия с GitHub ставится сама (иначе — по /update или кнопке на веб-странице).
+  autoUpdate: /^(1|true|yes|on|да)$/i.test(process.env.AUTO_UPDATE || ''),
 };
 
 const STATE_FILE = path.join(ENV.dataDir, 'state.json');
@@ -612,17 +617,115 @@ function cmpVer(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
   return 0;
 }
+async function fetchSource(file) {
+  const res = await fetch(`${UPDATE_SOURCE}/${file}?t=${Date.now()}`, { signal: AbortSignal.timeout(30000), headers: { 'Cache-Control': 'no-cache' } });
+  if (!res.ok) throw new Error(`GitHub: ${file} — HTTP ${res.status}`);
+  const t = await res.text();
+  if (!t.trim()) throw new Error(`GitHub: ${file} пустой`);
+  return t;
+}
 async function checkUpdate() {
-  const res = await fetch('https://raw.githubusercontent.com/anridro/liveradar/main/nas/app/server.js', { signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error('GitHub: HTTP ' + res.status);
-  const m = (await res.text()).match(/const APP_VERSION = '([^']+)'/);
+  const src = await fetchSource('server.js');
+  const m = src.match(/const APP_VERSION = '([^']+)'/);
   if (!m) throw new Error('не удалось узнать версию на GitHub');
   state.update = { checked: Date.now(), latest: m[1], newer: cmpVer(m[1], APP_VERSION) > 0 };
   saveState();
   return state.update;
 }
+
+// ---------- Автообновление ----------
+// Скачивает новую версию во временную папку, проверяет синтаксис, сохраняет текущие файлы в .backup,
+// заменяет файлы и перезапускается (Docker с restart: unless-stopped, start.sh и start.bat поднимают программу снова).
+// Если новая версия трижды подряд не продержалась 2 минуты после запуска — возвращается прежняя.
+const APP_DIR = __dirname;
+const BACKUP_DIR = path.join(APP_DIR, '.backup');
+let installing = false;
+async function installUpdate(reason) {
+  if (installing) return { ok: false, error: 'обновление уже устанавливается' };
+  installing = true;
+  try {
+    try { fs.accessSync(APP_DIR, fs.constants.W_OK); }
+    catch { throw new Error('папка программы только для чтения: в docker-compose уберите «:ro» в строке с папкой app'); }
+    const srv = await fetchSource('server.js');
+    const ver = (srv.match(/const APP_VERSION = '([^']+)'/) || [])[1];
+    if (!ver) throw new Error('не удалось узнать версию на GitHub');
+    if (cmpVer(ver, APP_VERSION) <= 0) { installing = false; return { ok: true, upToDate: true, version: APP_VERSION }; }
+    const listM = srv.match(/const UPDATE_FILES = (\[[^\]]*\])/);
+    let files = UPDATE_FILES;
+    try { if (listM) files = JSON.parse(listM[1].replace(/'/g, '"')); } catch { /* старый список */ }
+    if (!files.includes('server.js')) files = ['server.js', ...files];
+    const tmp = path.join(APP_DIR, '.update');
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true });
+    for (const f of files) {
+      if (!/^[\w.-]+$/.test(f)) throw new Error('недопустимое имя файла в списке: ' + f);
+      fs.writeFileSync(path.join(tmp, f), f === 'server.js' ? srv : await fetchSource(f));
+    }
+    for (const f of files.filter((x) => x.endsWith('.js'))) {
+      const r = require('node:child_process').spawnSync(process.execPath, ['--check', path.join(tmp, f)], { encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(`новая версия не прошла проверку (${f}): ${(r.stderr || '').split('\n').slice(0, 3).join(' ')}`);
+    }
+    fs.rmSync(BACKUP_DIR, { recursive: true, force: true });
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    for (const f of files) if (fs.existsSync(path.join(APP_DIR, f))) fs.copyFileSync(path.join(APP_DIR, f), path.join(BACKUP_DIR, f));
+    fs.writeFileSync(path.join(BACKUP_DIR, 'version.txt'), APP_VERSION);
+    for (const f of files) fs.renameSync(path.join(tmp, f), path.join(APP_DIR, f));
+    fs.rmSync(tmp, { recursive: true, force: true });
+    state.updating = { from: APP_VERSION, to: ver, at: Date.now(), tries: 0, reason };
+    diag('автообновление', `${APP_VERSION} → ${ver} (${reason}), перезапуск`);
+    log(`Автообновление: ${APP_VERSION} → ${ver}, перезапуск`);
+    await saveState();
+    setTimeout(() => process.exit(0), 1500);
+    return { ok: true, version: ver, restarting: true };
+  } catch (e) {
+    installing = false;
+    diag('автообновление', e.message);
+    log('Автообновление:', e.message);
+    return { ok: false, error: e.message };
+  }
+}
+
+// После перезапуска: сообщить об успехе или вернуть прежнюю версию, если новая падает при запуске.
+function afterUpdateBoot() {
+  const rb = state.rolledBack;
+  if (rb && !rb.told) {
+    rb.told = true; saveState();
+    setTimeout(() => broadcast((chat_id) => tg('sendMessage', { chat_id, text: `⚠️ Версия LiveRadar ${rb.from} не запустилась, возвращена ${rb.to}. Подробности: /diag` })), 5000);
+  }
+  const u = state.updating;
+  if (!u) return;
+  if (u.to !== APP_VERSION) { delete state.updating; saveState(); return; }
+  u.tries = (u.tries || 0) + 1;
+  saveState();
+  if (u.tries > 3 && fs.existsSync(path.join(BACKUP_DIR, 'server.js'))) {
+    for (const f of fs.readdirSync(BACKUP_DIR)) if (f !== 'version.txt') fs.copyFileSync(path.join(BACKUP_DIR, f), path.join(APP_DIR, f));
+    state.updating = null;
+    state.rolledBack = { from: u.to, to: u.from, at: Date.now() };
+    diag('автообновление', `версия ${u.to} не запускается — возвращена ${u.from}`);
+    log(`Автообновление: версия ${u.to} не запускается, возвращаю ${u.from}`);
+    saveState().then(() => process.exit(0));
+    return;
+  }
+  setTimeout(() => {
+    delete state.updating;
+    saveState();
+    broadcast((chat_id) => tg('sendMessage', { chat_id, text: `✅ LiveRadar обновлён: ${u.from} → ${u.to}`, disable_notification: true }));
+  }, 120000);
+}
+
 function maybeUpdate() {
-  if (Date.now() - ((state.update || {}).checked || 0) > 864e5) checkUpdate().catch((e) => diag('обновления', e.message));
+  const period = ENV.autoUpdate ? 6 * 3600e3 : 864e5;
+  if (Date.now() - ((state.update || {}).checked || 0) <= period) return;
+  checkUpdate().then(async (u) => {
+    if (!u.newer) return;
+    if (ENV.autoUpdate && (state.rolledBack || {}).from !== u.latest) {   // версию, которая не запустилась, сами не ставим
+      if (checkPromise) await checkPromise.catch(() => {});
+      await installUpdate('автоматически');
+    } else if (state.updateOffered !== u.latest) {
+      state.updateOffered = u.latest; saveState();
+      broadcast((chat_id) => tg('sendMessage', { chat_id, text: `🆕 Доступна версия LiveRadar ${u.latest} (у вас ${APP_VERSION}). Установить: /update`, disable_notification: true }));
+    }
+  }).catch((e) => diag('обновления', e.message));
 }
 
 // ---------- Самодиагностика ----------
@@ -644,7 +747,11 @@ async function selfTest() {
   L.push('Kick API-ключ: ' + (ENV.kickClientId ? 'задан' : 'не задан'));
   let writable = 'да';
   try { fs.accessSync(ENV.dataDir, fs.constants.W_OK); } catch { writable = 'НЕТ'; }
-  L.push(`Папка данных: ${ENV.dataDir} (запись: ${writable})`, 'Пароль на веб-страницу: ' + (ENV.webPassword ? 'задан' : 'нет'), '');
+  let appW = 'да';
+  try { fs.accessSync(APP_DIR, fs.constants.W_OK); } catch { appW = 'НЕТ (автообновление не сможет заменить файлы)'; }
+  L.push(`Папка данных: ${ENV.dataDir} (запись: ${writable})`, `Папка программы: ${APP_DIR} (запись: ${appW})`,
+    'Автообновление: ' + (ENV.autoUpdate ? 'включено' : 'выключено (AUTO_UPDATE)'),
+    'Пароль на веб-страницу: ' + (ENV.webPassword ? 'задан' : 'нет'), '');
   L.push('— Проверки');
   const by = {}, err = {};
   for (const ch of state.channels) {
@@ -712,6 +819,7 @@ const HELP = [
   '/stop — остановить проверки до /resume',
   '/quiet 23:00-08:00 — режим тишины каждый день (без уведомлений), /quiet off — выключить',
   '/diag — самодиагностика и журнал ошибок, /version — версия и обновления',
+  '/update — установить новую версию с GitHub и перезапуститься',
   'Пришлите .txt-файл — каналы из него будут добавлены.',
 ].join('\n');
 
@@ -856,6 +964,13 @@ async function handleUpdate(u) {
       try { u = await checkUpdate(); } catch (e) { diag('обновления', e.message); }
       return reply(chatId, `LiveRadar NAS ${APP_VERSION}` + (u.newer ? `\nДоступна версия ${u.latest}: ${REPO}/tree/main/nas` : u.latest ? '\nЭто последняя версия.' : '') + `\n${REPO}`);
     }
+    case '/update': {
+      await reply(chatId, 'Проверяю обновления…');
+      const r = await installUpdate('команда /update');
+      if (!r.ok) return reply(chatId, 'Не удалось обновить: ' + esc(r.error));
+      if (r.upToDate) return reply(chatId, `Установлена последняя версия ${APP_VERSION}.`);
+      return reply(chatId, `⬇️ Устанавливаю ${r.version} и перезапускаюсь. Через пару минут пришлю подтверждение.`);
+    }
     case '/diag': {
       await reply(chatId, 'Провожу самодиагностику…');
       const rep = await selfTest();
@@ -955,7 +1070,7 @@ const publicState = () => ({
   results: state.results,
   pollMinutes: state.pollMinutes,
   pausedUntil: state.pausedUntil || 0, stopped: !!state.stopped, dismissed: state.dismissed || {},
-  update: state.update || {}, quiet: state.quiet || {}, quietNow: inQuiet(), version: APP_VERSION, repo: REPO, logCount: (state.diagLog || []).length,
+  update: state.update || {}, autoUpdate: ENV.autoUpdate, quiet: state.quiet || {}, quietNow: inQuiet(), version: APP_VERSION, repo: REPO, logCount: (state.diagLog || []).length,
   lastCheckAt: state.lastCheckAt || null,
   nextCheckAt: state.nextCheckAt || null,
   telegram: { configured: !!TG, chats: ENV.chatIds.length },
@@ -1032,6 +1147,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && p === '/api/diag') return sendJson(res, 200, { ok: true, report: await selfTest() });
     if (req.method === 'POST' && p === '/api/diag/clear') { state.diagLog = []; saveState(); return sendJson(res, 200, { ok: true }); }
+    if (req.method === 'POST' && p === '/api/update-install') return sendJson(res, 200, await installUpdate('веб-страница'));
     if (req.method === 'POST' && p === '/api/update-check') {
       try { return sendJson(res, 200, { ok: true, update: await checkUpdate() }); }
       catch (e) { diag('обновления', e.message); return sendJson(res, 200, { ok: false, error: e.message }); }
@@ -1068,7 +1184,8 @@ if (require.main === module) {
   else if (!ENV.chatIds.length) log('TELEGRAM_CHAT_ID не задан — напишите боту /start, он пришлёт ваш chat_id');
   process.on('uncaughtException', (e) => { log('Сбой:', e); diag('сбой сервера', e.stack || e.message); saveState(); });
   process.on('unhandledRejection', (e) => { log('Сбой:', e); diag('сбой сервера', (e && (e.stack || e.message)) || String(e)); });
-  log('LiveRadar NAS', APP_VERSION);
+  log('LiveRadar NAS', APP_VERSION, ENV.autoUpdate ? '(автообновление включено)' : '');
+  afterUpdateBoot();
   pollTelegram();
   (autoChecks() ? checkAll() : Promise.resolve()).finally(schedule);
   maybeUpdate();

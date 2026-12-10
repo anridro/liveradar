@@ -117,6 +117,7 @@
   <div class="muted" id="about"></div>
   <div class="row">
     <button id="checkUpdate">Проверить обновления</button>
+    <button id="installUpdate" class="primary" hidden>Установить обновление</button>
     <button id="runDiag">Самодиагностика</button>
     <a href="https://github.com/anridro/liveradar" target="_blank" rel="noopener">Репозиторий</a>
     <a href="https://github.com/anridro/liveradar/issues" target="_blank" rel="noopener">Сообщения об ошибках</a>
@@ -308,7 +309,8 @@ function renderAbout() {
   $('#about').innerHTML = '';
   $('#about').append(`LiveRadar NAS ${S.version}`);
   if (u.newer) { const a = el('a', 'upd', ` · доступна версия ${u.latest}`); a.href = 'https://github.com/anridro/liveradar/tree/main/nas'; a.target = '_blank'; $('#about').append(a); }
-  $('#about').append(` · журнал ошибок: ${S.logCount || 0}`);
+  $('#about').append(` · автообновление ${S.autoUpdate ? 'включено' : 'выключено'} · журнал ошибок: ${S.logCount || 0}`);
+  $('#installUpdate').hidden = !u.newer;
 }
 function renderManage() {
   const ul = $('#manage'); ul.innerHTML = '';
@@ -339,9 +341,18 @@ $('#checkUpdate').onclick = () => busy($('#checkUpdate'), async () => {
   $('#updStatus').textContent = 'Проверяю…';
   const r = await api('POST', 'api/update-check');
   $('#updStatus').textContent = !r.ok ? 'Не удалось проверить: ' + r.error
-    : r.update.newer ? `Доступна версия ${r.update.latest}. Как обновить: замените файлы в папке app на новые из github.com/anridro/liveradar/tree/main/nas/app и перезапустите контейнер.`
+    : r.update.newer ? `Доступна версия ${r.update.latest}. Нажмите «Установить обновление»${S.autoUpdate ? ' или подождите: автообновление поставит её само' : ''}.`
     : `Установлена последняя версия ${S.version}.`;
   refresh();
+});
+$('#installUpdate').onclick = () => busy($('#installUpdate'), async () => {
+  if (!confirm('Установить новую версию LiveRadar? Программа перезапустится, это займёт около минуты.')) return;
+  $('#updStatus').textContent = 'Устанавливаю…';
+  const r = await api('POST', 'api/update-install');
+  if (!r.ok) { $('#updStatus').textContent = 'Не удалось обновить: ' + r.error; return; }
+  if (r.upToDate) { $('#updStatus').textContent = 'Уже установлена последняя версия.'; return; }
+  $('#updStatus').textContent = `Устанавливаю ${r.version}, перезапуск… Страница обновится сама.`;
+  setTimeout(() => location.reload(), 20000);
 });
 $('#runDiag').onclick = () => busy($('#runDiag'), async () => {
   $('#diagBox').hidden = false; $('#report').textContent = 'Провожу самодиагностику…';
