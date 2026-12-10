@@ -240,6 +240,9 @@ journalctl -u liveradar -f      # логи
 
 ## Android-телефон (Termux)
 
+> Нужны просто уведомления и виджет на **своём** телефоне? Проще поставить готовое
+> [приложение LiveRadar для Android](../android/README.md) — Termux и сервер для этого не нужны.
+
 Старый Android-телефон, постоянно стоящий на зарядке, — бесплатный круглосуточный сервер.
 
 1. Установите **Termux** из **F-Droid** (<https://f-droid.org/packages/com.termux/>).
