@@ -64,6 +64,7 @@ public final class Store {
             } catch (JSONException ignored) { }
         }
         prefs(c).edit().putString("results", o.toString()).putLong("lastCheck", System.currentTimeMillis()).apply();
+        pruneDismissed(c, map);
     }
 
     public static long lastCheck(Context c) {
@@ -293,6 +294,111 @@ public final class Store {
         StringBuilder sb = new StringBuilder("# LiveRadar — " + list.size() + " каналов\n");
         for (Channel ch : list) sb.append(ch.pageUrl()).append('\n');
         return sb.toString();
+    }
+
+    // ---------- пауза и остановка проверок ----------
+    /** До какого времени проверки на паузе (0 — не на паузе). */
+    public static long pausedUntil(Context c) {
+        return prefs(c).getLong("pausedUntil", 0);
+    }
+
+    public static void setPausedUntil(Context c, long t) {
+        prefs(c).edit().putLong("pausedUntil", t).apply();
+    }
+
+    /** Проверки остановлены, пока их не включат снова. */
+    public static boolean stopped(Context c) {
+        return prefs(c).getBoolean("stopped", false);
+    }
+
+    public static void setStopped(Context c, boolean v) {
+        prefs(c).edit().putBoolean("stopped", v).apply();
+    }
+
+    /** Автоматические проверки разрешены (ручная проверка кнопкой ⟳ работает всегда). */
+    public static boolean autoChecks(Context c) {
+        return !stopped(c) && System.currentTimeMillis() >= pausedUntil(c);
+    }
+
+    public static String checkState(Context c) {
+        if (stopped(c)) return "остановлены";
+        long p = pausedUntil(c);
+        if (p > System.currentTimeMillis()) return "пауза до " + Util.hhmm(p);
+        return "работают";
+    }
+
+    // ---------- режим тишины: каждый день в одно и то же время без уведомлений ----------
+    public static boolean quietOn(Context c) {
+        return prefs(c).getBoolean("quietOn", false);
+    }
+
+    /** Начало и конец тишины, минуты от полуночи (по умолчанию 23:00–08:00). */
+    public static int quietFrom(Context c) {
+        return prefs(c).getInt("quietFrom", 23 * 60);
+    }
+
+    public static int quietTo(Context c) {
+        return prefs(c).getInt("quietTo", 8 * 60);
+    }
+
+    public static void setQuiet(Context c, boolean on, int from, int to) {
+        prefs(c).edit().putBoolean("quietOn", on).putInt("quietFrom", from).putInt("quietTo", to).apply();
+    }
+
+    /** Сейчас время тишины (интервал может переходить через полночь). */
+    public static boolean inQuiet(Context c) {
+        if (!quietOn(c)) return false;
+        java.util.Calendar k = java.util.Calendar.getInstance();
+        int now = k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE);
+        int a = quietFrom(c), b = quietTo(c);
+        if (a == b) return false;
+        return a < b ? now >= a && now < b : now >= a || now < b;
+    }
+
+    public static String hm(int m) {
+        return String.format(java.util.Locale.ROOT, "%02d:%02d", m / 60, m % 60);
+    }
+
+    // ---------- скрытые эфиры (крестик на плашке: до конца этого эфира) ----------
+    static String dismissKey(String key, String videoId) {
+        return key + "\n" + (videoId == null ? "" : videoId);
+    }
+
+    public static void dismiss(Context c, String key, String videoId) {
+        synchronized (LOCK) {
+            java.util.Set<String> s = new java.util.HashSet<>(prefs(c).getStringSet("dismissed", new java.util.HashSet<>()));
+            s.add(dismissKey(key, videoId));
+            prefs(c).edit().putStringSet("dismissed", s).apply();
+        }
+    }
+
+    public static void undismissAll(Context c) {
+        prefs(c).edit().remove("dismissed").apply();
+    }
+
+    /** Скрыт ли этот эфир. Скрытие действует, пока идёт тот же эфир (тот же videoId). */
+    public static boolean dismissed(Context c, String key, Result r) {
+        if (r == null || !r.live) return false;
+        return prefs(c).getStringSet("dismissed", java.util.Collections.<String>emptySet()).contains(dismissKey(key, r.videoId));
+    }
+
+    /** Убрать отметки об эфирах, которые уже закончились. */
+    static void pruneDismissed(Context c, Map<String, Result> res) {
+        java.util.Set<String> s = prefs(c).getStringSet("dismissed", null);
+        if (s == null || s.isEmpty()) return;
+        java.util.Set<String> keep = new java.util.HashSet<>();
+        for (Map.Entry<String, Result> e : res.entrySet()) {
+            Result r = e.getValue();
+            if (r != null && r.live && s.contains(dismissKey(e.getKey(), r.videoId))) keep.add(dismissKey(e.getKey(), r.videoId));
+        }
+        if (keep.size() != s.size()) prefs(c).edit().putStringSet("dismissed", keep).apply();
+    }
+
+    /** Эфиры для показа: без скрытых крестиком. */
+    public static List<Channel> liveVisible(Context c, List<Channel> channels, Map<String, Result> res) {
+        List<Channel> out = new ArrayList<>();
+        for (Channel ch : liveSorted(channels, res)) if (!dismissed(c, ch.key, res.get(ch.key))) out.add(ch);
+        return out;
     }
 
     /** Эфиры по убыванию зрителей; без данных о зрителях — в конце, раньше начавшиеся выше. */

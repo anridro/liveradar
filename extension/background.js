@@ -1,5 +1,5 @@
 // Twitch и Kick (общий модуль с серверной версией).
-if (typeof importScripts === 'function') importScripts('platforms.js');
+if (typeof importScripts === 'function') importScripts('platforms.js', 'extras.js');
 const Platforms = (typeof self !== 'undefined' && self.Platforms) || require('./platforms.js');
 
 const ALARM_NAME = 'yt-live-check';
@@ -10,10 +10,13 @@ const DEFAULT_ICON = 'icon128.png';
 // ---------- Хранилище ----------
 async function getState() {
   const s = await chrome.storage.local.get(['channels', 'lastResults', 'pollMinutes']);
+  const x = await LRExtra.get();
   return {
     channels: s.channels || [],
     lastResults: s.lastResults || {},
     pollMinutes: s.pollMinutes || 5,
+    pausedUntil: x.pausedUntil, stopped: x.stopped, dismissed: x.dismissed, update: x.update,
+    lastCheck: x.lastCheck, quiet: x.quiet, quietNow: x.quietNow, version: x.version, browser: x.browser, repo: x.repo, logCount: x.diagLog.length,
   };
 }
 
@@ -34,6 +37,7 @@ async function rescheduleAlarm(minutes) {
 }
 
 async function ensureAlarm() {
+  if ((await LRExtra.get()).stopped) return;   // «Стоп»: расписание снято
   const a = await chrome.alarms.get(ALARM_NAME);
   if (!a) {
     const { pollMinutes } = await getState();
@@ -330,6 +334,7 @@ async function iconForNotification(url) {
 }
 
 async function notifyLive(ch, r) {
+  if ((await LRExtra.get()).quietNow) return;   // режим тишины: эфир виден в окне расширения, но без уведомления
   const iconUrl = await iconForNotification(r.avatar);
   const opts = {
     type: 'basic',
@@ -421,14 +426,19 @@ async function doCheckAll() {
     for (const ch of cur.channels) {
       next[ch.key] = fresh[ch.key] || cur.lastResults[ch.key] || undefined;
       if (!next[ch.key]) delete next[ch.key];
+      // в журнал — новые ошибки (без имени канала: журнал уходит в публичный отчёт)
+      const f = fresh[ch.key], was = lastResults[ch.key];
+      if (f && f.error && (!was || was.error !== f.error)) LRExtra.log('проверка ' + (f.platform || Platforms.platformOf(ch)), f.error);
     }
-    await chrome.storage.local.set({ lastResults: next });
+    const dismissed = LRExtra.prune(cur.dismissed, next);
+    await chrome.storage.local.set({ lastResults: next, dismissed, lastCheck: Date.now() });
     await updateBadge(cur.channels, next);
   });
 }
 
 async function updateBadge(channels, results) {
-  const n = channels.filter((c) => results[c.key]?.live).length;
+  const { dismissed } = await LRExtra.get();
+  const n = channels.filter((c) => results[c.key]?.live && !LRExtra.hidden(dismissed, c.key, results[c.key])).length;
   await chrome.action.setBadgeBackgroundColor({ color: '#CC0000' });
   await chrome.action.setBadgeText({ text: n ? (n > 1 ? String(n) : 'LIVE') : '' });
 }
@@ -451,18 +461,23 @@ function checkAll() {
 
 // ---------- Жизненный цикл ----------
 chrome.runtime.onInstalled.addListener(async () => {
-  const { pollMinutes } = await getState();
+  const { pollMinutes, stopped } = await getState();
+  if (stopped) return;   // после обновления расширения «Стоп» сохраняется
   await rescheduleAlarm(pollMinutes);
+  LRExtra.maybeUpdate();
   checkAll();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarm();
-  checkAll();
+  if (await LRExtra.autoAllowed()) checkAll();
+  LRExtra.maybeUpdate();
 });
 
-chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === ALARM_NAME) checkAll();
+chrome.alarms.onAlarm.addListener(async (a) => {
+  if (a.name !== ALARM_NAME) return;
+  if (await LRExtra.autoAllowed()) checkAll();
+  LRExtra.maybeUpdate();
 });
 
 chrome.notifications.onClicked.addListener((id) => {
@@ -524,6 +539,61 @@ const handlers = {
   },
 
   getState,
+
+  // ---------- пауза / стоп ----------
+  async setPause(msg) {
+    const m = Math.max(0, Number(msg.minutes) || 0);
+    await chrome.storage.local.set({ pausedUntil: m ? Date.now() + m * 60000 : 0 });
+    return getState();
+  },
+
+  async setStopped(msg) {
+    await chrome.storage.local.set({ stopped: !!msg.stopped, pausedUntil: 0 });
+    if (msg.stopped) await chrome.alarms.clear(ALARM_NAME);
+    else { const { pollMinutes } = await getState(); await rescheduleAlarm(pollMinutes); }
+    return getState();
+  },
+
+  // ---------- скрыть эфир до его конца ----------
+  async dismiss(msg) {
+    await withLock(async () => {
+      const { dismissed } = await LRExtra.get();
+      dismissed[msg.key] = msg.videoId || '';
+      await chrome.storage.local.set({ dismissed });
+      const { channels, lastResults } = await getState();
+      await updateBadge(channels, lastResults);
+    });
+    return { ok: true };
+  },
+
+  async setQuiet(msg) {
+    const ok = (t) => /^\d{1,2}:\d{2}$/.test(String(t || ''));
+    const q = { on: !!msg.on, from: ok(msg.from) ? msg.from : '23:00', to: ok(msg.to) ? msg.to : '08:00' };
+    await chrome.storage.local.set({ quiet: q });
+    return getState();
+  },
+
+  async undismiss() {
+    await chrome.storage.local.set({ dismissed: {} });
+    const { channels, lastResults } = await getState();
+    await updateBadge(channels, lastResults);
+    return { ok: true };
+  },
+
+  // ---------- диагностика и обновления ----------
+  async diag() {
+    return { ok: true, report: await LRExtra.selfTest(await getState(), typeof hasHostAccess === 'function' ? hasHostAccess : null) };
+  },
+
+  async clearDiag() {
+    await chrome.storage.local.set({ diagLog: [] });
+    return { ok: true };
+  },
+
+  async checkUpdate() {
+    try { return { ok: true, update: await LRExtra.checkUpdate() }; }
+    catch (e) { LRExtra.log('обновления', e.message); return { ok: false, error: e.message }; }
+  },
 
   async checkNow() {
     await checkAll();

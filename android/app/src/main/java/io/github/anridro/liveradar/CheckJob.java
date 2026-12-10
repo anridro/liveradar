@@ -16,7 +16,8 @@ public class CheckJob extends JobService {
     public boolean onStartJob(final JobParameters params) {
         new Thread(() -> {
             try {
-                Checker.checkAll(getApplicationContext());
+                boolean manual = params.getExtras() != null && params.getExtras().getBoolean("manual", false);
+                Checker.checkAll(getApplicationContext(), manual);
             } catch (Throwable e) {
                 Crash.log(getApplicationContext(), e);
             } finally {
@@ -38,6 +39,11 @@ public class CheckJob extends JobService {
     public static void schedule(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js == null) return;
+        if (Store.stopped(c)) {   // «Стоп»: фоновые проверки не планируем совсем
+            js.cancel(PERIODIC_ID);
+            AlarmReceiver.cancel(c);
+            return;
+        }
         int min = Store.interval(c);
         if (min < 15) AlarmReceiver.set(c, min);
         else AlarmReceiver.cancel(c);
@@ -51,11 +57,14 @@ public class CheckJob extends JobService {
         if (cur == null || cur.getIntervalMillis() != ms) js.schedule(job);
     }
 
-    /** Разовая проверка как можно скорее (из виджета). */
-    public static void runNow(Context c) {
+    /** Разовая проверка как можно скорее: manual — по кнопке (виджет), иначе по расписанию (будильник). */
+    public static void runNow(Context c, boolean manual) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js == null) return;
+        android.os.PersistableBundle ex = new android.os.PersistableBundle();
+        ex.putBoolean("manual", manual);
         js.schedule(new JobInfo.Builder(ONCE_ID, new ComponentName(c, CheckJob.class))
+                .setExtras(ex)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setOverrideDeadline(5_000)
                 .build());

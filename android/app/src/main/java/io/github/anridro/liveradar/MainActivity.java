@@ -76,6 +76,8 @@ public class MainActivity extends Activity {
             {"widget", "Добавить виджет на экран"},
             {"background", "Работа в фоне…"},
             {"bypass", "Обход блокировок…"},
+            {"diag", "Самодиагностика и отчёт об ошибке…"},
+            {"update", "Проверить обновления"},
             {"settings", "Настройки"},
     };
     /** Цвета для выбора. */
@@ -91,7 +93,7 @@ public class MainActivity extends Activity {
     float fs = 1f;
     int tab = TAB_LIVE;
     LinearLayout header, content, listBox, settingsBox;
-    TextView status, tabLive, tabSettings;
+    TextView status, tabLive, tabSettings, pauseBtn, stopBtn;
     ScrollView scroll;
     EditText input;
     String busy; // текст «Проверяю ссылки…» на время добавления
@@ -119,7 +121,8 @@ public class MainActivity extends Activity {
             for (Object[] t : agoLabels) ((TextView) t[0]).setText(Util.ago((Long) t[1]));
             // Пока приложение открыто — проверяем по расписанию сами.
             long interval = Store.interval(MainActivity.this) * 60_000L;
-            if (!Checker.isRunning() && busy == null && now - Store.lastCheck(MainActivity.this) >= interval
+            if (!Checker.isRunning() && busy == null && Store.autoChecks(MainActivity.this)
+                    && now - Store.lastCheck(MainActivity.this) >= interval
                     && now - lastAuto > 60_000 && !Store.channels(MainActivity.this).isEmpty()) {
                 lastAuto = now;
                 Checker.checkAsync(MainActivity.this);
@@ -183,10 +186,27 @@ public class MainActivity extends Activity {
         return lp;
     }
 
+    /** Экран ещё на месте: окно можно показывать. */
+    boolean alive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
+    /** Диалог не показывается, если экран уже закрыт или пересоздаётся (поворот, смена темы, выход):
+     *  иначе Android падает с BadTokenException, когда фоновая работа заканчивается после закрытия экрана. */
     AlertDialog.Builder dialog() {
         return new AlertDialog.Builder(this, pal.dark
                 ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert) {
+            @Override
+            public AlertDialog show() {
+                AlertDialog d = create();
+                if (!alive()) return d;
+                try {
+                    d.show();
+                } catch (android.view.WindowManager.BadTokenException ignored) { }
+                return d;
+            }
+        };
     }
 
     // ---------- жизненный цикл ----------
@@ -225,6 +245,7 @@ public class MainActivity extends Activity {
         else registerReceiver(updated, f);
         receiverOn = true;
         render();
+        if (Updater.due(this)) checkUpdate(false);
         ui.removeCallbacks(tick);
         ui.post(tick);
     }
@@ -241,7 +262,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         ui.removeCallbacksAndMessages(null);
-        bg.shutdown();
+        bg.shutdown();   // уже начатая работа доделается; её ответ проверяет alive()
     }
 
     @Override
@@ -295,6 +316,16 @@ public class MainActivity extends Activity {
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        pauseBtn = text("⏸", 21, pal.btnFg, true);
+        pauseBtn.setPadding(dp(9), dp(2), dp(9), dp(2));
+        pauseBtn.setContentDescription("Пауза проверок");
+        pauseBtn.setOnClickListener(v -> pauseClick());
+        top.addView(pauseBtn);
+        stopBtn = text("⏹", 21, pal.btnFg, true);
+        stopBtn.setPadding(dp(9), dp(2), dp(9), dp(2));
+        stopBtn.setContentDescription("Остановить проверки");
+        stopBtn.setOnClickListener(v -> stopClick());
+        top.addView(stopBtn);
         TextView refresh = text("⟳", 24, pal.btnFg, true);
         refresh.setPadding(dp(12), dp(2), dp(12), dp(2));
         refresh.setOnClickListener(v -> checkNow());
@@ -415,6 +446,19 @@ public class MainActivity extends Activity {
         if (status == null) return;
         long last = Store.lastCheck(this);
         StringBuilder st = new StringBuilder();
+        boolean stopped = Store.stopped(this), paused = !stopped && Store.pausedUntil(this) > System.currentTimeMillis();
+        if (pauseBtn != null) {
+            pauseBtn.setText(paused ? "▶" : "⏸");
+            pauseBtn.setContentDescription(paused ? "Продолжить проверки" : "Пауза проверок");
+            pauseBtn.setVisibility(stopped ? View.GONE : View.VISIBLE);
+            stopBtn.setText(stopped ? "▶" : "⏹");
+            stopBtn.setContentDescription(stopped ? "Включить проверки" : "Остановить проверки");
+        }
+        if (stopped) st.append("⏹ проверки остановлены · ");
+        else if (paused) st.append("⏸ пауза до ").append(Util.hhmm(Store.pausedUntil(this))).append(" · ");
+        if (Store.inQuiet(this)) st.append("🌙 тишина до ").append(Store.hm(Store.quietTo(this))).append(" · ");
+        String upd = Updater.known(this);
+        if (!upd.isEmpty()) st.append("доступна версия ").append(upd).append(" · ");
         if (busy != null) st.append(busy).append(" · ");
         else if (Checker.isRunning()) st.append("Проверяю… · ");
         st.append("В эфире: ").append(liveCount).append(" из ").append(channels.size())
@@ -428,7 +472,7 @@ public class MainActivity extends Activity {
         if (content == null) return;
         List<Channel> channels = Store.channels(this);
         Map<String, Result> res = Store.results(this);
-        List<Channel> live = Store.liveSorted(channels, res);
+        List<Channel> live = Store.liveVisible(this, channels, res);
         updateStatus(channels, live.size());
         if (tab == TAB_LIVE) renderLive(channels, res, live);
         else renderSettings(channels, res);
@@ -494,9 +538,21 @@ public class MainActivity extends Activity {
         listBox.addView(island, il);
 
         List<Channel> rest = new ArrayList<>();
+        int hidden = 0;
         for (Channel ch : channels) {
             Result r = res.get(ch.key);
             if (r == null || !r.live) rest.add(ch);
+            else if (Store.dismissed(this, ch.key, r)) hidden++;
+        }
+        if (hidden > 0) {
+            TextView hv = text("Скрыто эфиров: " + hidden + " · показать снова", 12, pal.link, false);
+            hv.setPadding(dp(4), 0, 0, dp(10));
+            hv.setOnClickListener(v -> {
+                Store.undismissAll(this);
+                render();
+                LiveWidget.updateAll(this);
+            });
+            listBox.addView(hv);
         }
         if (!rest.isEmpty()) {
             TextView rt = text("ОСТАЛЬНЫЕ КАНАЛЫ · " + rest.size(), 11, pal.muted, true);
@@ -510,7 +566,8 @@ public class MainActivity extends Activity {
                 listBox.addView(item(ch, r == null ? new Result() : r, false));
             }
         }
-        TextView hint = text("Нажмите на канал, чтобы открыть его. Долгое нажатие — изменить или удалить.", 11.5f, pal.muted, false);
+        TextView hint = text("Нажмите на канал, чтобы открыть его. ✕ на эфире скрывает его до конца этой трансляции. "
+                + "Долгое нажатие — изменить ссылку. Удалить канал можно на вкладке «Настройки».", 11.5f, pal.muted, false);
         hint.setPadding(dp(4), dp(16), dp(4), 0);
         listBox.addView(hint);
     }
@@ -582,6 +639,19 @@ public class MainActivity extends Activity {
         agoLabels.add(new Object[]{ago, r.checkedAt});
 
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (inIsland) {
+            // Крестик скрывает только этот эфир; канал остаётся в списке, следующий эфир снова будет виден.
+            TextView x = text("✕", 16, muted, true);
+            x.setPadding(dp(10), dp(6), dp(4), dp(6));
+            x.setContentDescription("Скрыть до конца эфира");
+            x.setOnClickListener(v -> {
+                Store.dismiss(this, ch.key, r.videoId);
+                render();
+                LiveWidget.updateAll(this);
+                toast("Скрыто до конца эфира. Канал остался в списке.");
+            });
+            row.addView(x);
+        }
 
         row.setOnClickListener(v -> openUrl(r.live && r.url != null ? r.url : ch.pageUrl()));
         row.setOnLongClickListener(v -> {
@@ -593,17 +663,23 @@ public class MainActivity extends Activity {
 
     void channelActions(final Channel ch, final Result r) {
         dialog().setTitle(r.displayName(ch))
-                .setItems(new String[]{"Открыть", "Изменить ссылку…", "Удалить"}, (d, w) -> {
+                .setItems(r.live ? new String[]{"Открыть", "Изменить ссылку…", "Скрыть до конца эфира"}
+                        : new String[]{"Открыть", "Изменить ссылку…"}, (d, w) -> {
                     if (w == 0) openUrl(r.live && r.url != null ? r.url : ch.pageUrl());
                     else if (w == 1) editChannel(ch);
-                    else confirmRemove(ch, r);
+                    else {
+                        Store.dismiss(this, ch.key, r.videoId);
+                        render();
+                        LiveWidget.updateAll(this);
+                    }
                 })
                 .show();
     }
 
     void confirmRemove(final Channel ch, Result r) {
         dialog().setTitle("Удалить канал?")
-                .setMessage((r != null ? r.displayName(ch) + "\n" : "") + ch.pageUrl())
+                .setMessage((r != null ? r.displayName(ch) + "\n" : "") + ch.pageUrl()
+                        + "\n\nКанал пропадёт из списка, LiveRadar перестанет за ним следить.")
                 .setPositiveButton("Удалить", (d, w) -> {
                     Store.remove(this, ch.key);
                     Notifier.cancel(this, ch);
@@ -634,6 +710,10 @@ public class MainActivity extends Activity {
                     bg.execute(() -> {
                         final String err = Store.replaceChannel(getApplicationContext(), ch.key, v);
                         ui.post(() -> {
+                            if (!alive()) {
+                                sendBroadcast(new Intent(Checker.ACTION_UPDATED).setPackage(getPackageName()));
+                                return;
+                            }
                             setBusy(null);
                             if (err != null) {
                                 dialog().setTitle("Ссылка не сохранена").setMessage(v + "\n\n" + err)
@@ -662,7 +742,7 @@ public class MainActivity extends Activity {
             bg.execute(() -> {
                 final Bitmap b = Avatars.load(getApplicationContext(), url);
                 if (b != null) ui.post(() -> {
-                    if (url.equals(iv.getTag())) iv.setImageBitmap(b);
+                    if (alive() && url.equals(iv.getTag())) iv.setImageBitmap(b);
                 });
             });
         } catch (Exception ignored) { } // экран уже закрыт
@@ -720,13 +800,21 @@ public class MainActivity extends Activity {
         bg.execute(() -> {
             final Store.AddReport rep = Store.addMany(getApplicationContext(), items, replace,
                     (done, total) -> ui.post(() -> {
+                        if (!alive()) return;
                         busy = "Проверяю ссылки: " + done + " из " + total;
                         render();
                     }));
             ui.post(() -> {
+                LiveWidget.updateAll(getApplicationContext());
+                if (!alive()) {
+                    // экран закрылся, пока проверялись ссылки: каналы уже сохранены, сообщаем коротко
+                    // и даём новому экрану (если он открыт) перерисовать список
+                    sendBroadcast(new Intent(Checker.ACTION_UPDATED).setPackage(getPackageName()));
+                    if (!rep.added.isEmpty()) Toast.makeText(getApplicationContext(), "Добавлено каналов: " + rep.added.size(), Toast.LENGTH_LONG).show();
+                    return;
+                }
                 busy = null;
                 render();
-                LiveWidget.updateAll(this);
                 if (showReport || !rep.invalid.isEmpty() || items.size() > 1) {
                     dialog().setTitle("Добавление каналов").setMessage(rep.summary()).setPositiveButton("OK", null).show();
                 } else if (rep.duplicates > 0) {
@@ -769,7 +857,7 @@ public class MainActivity extends Activity {
             m.add(0, i, i, MENU[i][1]);
             n++;
         }
-        if (n == 0) m.add(0, 7, 7, "Настройки");
+        if (n == 0) m.add(0, MENU.length - 1, MENU.length - 1, "Настройки");
         pm.setOnMenuItemClickListener(item -> {
             menuAction(MENU[item.getItemId()][0]);
             return true;
@@ -786,6 +874,8 @@ public class MainActivity extends Activity {
             case "widget": pinWidget(); break;
             case "background": backgroundDialog(); break;
             case "bypass": bypassDialog(); break;
+            case "diag": diagDialog(); break;
+            case "update": checkUpdate(true); break;
             default: showTab(TAB_SETTINGS);
         }
     }
@@ -1131,6 +1221,18 @@ public class MainActivity extends Activity {
         settingRow(pc, "Интервал проверки", "от 5 минут до 3 часов", intervalLabel(Store.interval(this)), v -> intervalDialog());
         CheckBox endCb = check(pc, "Сообщать о конце эфира", Store.notifyEnd(this));
         endCb.setOnCheckedChangeListener((v, on) -> Store.setNotifyEnd(this, on));
+        // Режим тишины
+        CheckBox qCb = check(pc, "Режим тишины: без уведомлений в одно и то же время", Store.quietOn(this));
+        qCb.setOnCheckedChangeListener((v, on) -> {
+            Store.setQuiet(this, on, Store.quietFrom(this), Store.quietTo(this));
+            render();
+        });
+        if (Store.quietOn(this)) {
+            settingRow(pc, "Тишина с", "каждый день; проверки идут, эфиры видны в приложении", Store.hm(Store.quietFrom(this)),
+                    v -> quietTime(true));
+            settingRow(pc, "Тишина до", Store.inQuiet(this) ? "🌙 сейчас время тишины" : "", Store.hm(Store.quietTo(this)),
+                    v -> quietTime(false));
+        }
         settingRow(pc, "Работа в фоне", "чтобы Android не откладывал проверки", "", v -> backgroundDialog());
         if (BuildConfig.BYPASS) {
             settingRow(pc, "Обход блокировок (ByeDPI)", Bypass.status(this), Bypass.MODE_NAMES[Bypass.mode(this)].replace(" (рекомендуется)", ""),
@@ -1232,12 +1334,23 @@ public class MainActivity extends Activity {
         // О приложении
         LinearLayout ac = card("О ПРИЛОЖЕНИИ");
         ac.addView(text(getString(R.string.app_name) + (BuildConfig.BYPASS ? " — со встроенным обходом блокировок" : ""), 14, pal.fg, true));
-        ac.addView(text("YouTube, Twitch и Kick: кто сейчас в эфире.\ngithub.com/anridro/liveradar"
+        ac.addView(text("Версия " + BuildConfig.VERSION_NAME + ", сборка " + BuildConfig.VERSION_CODE
+                + (BuildConfig.BYPASS ? " (BIG)" : " (Lite)") + "\nYouTube, Twitch и Kick: кто сейчас в эфире."
                 + (BuildConfig.BYPASS ? "\nByeDPI © hufrea, лицензия MIT" : ""), 12.5f, pal.muted, false));
-        TextView gh = text("Открыть страницу проекта", 13.5f, pal.link, true);
+        String upd = Updater.known(this);
+        long uc = Store.prefs(this).getLong("updateChecked", 0);
+        settingRow(ac, upd.isEmpty() ? "Проверить обновления" : "Доступна версия " + upd,
+                uc > 0 ? "проверено " + Util.dateTime(uc).substring(0, 16) : "ещё не проверялось", "", v -> checkUpdate(true));
+        settingRow(ac, "Самодиагностика и отчёт об ошибке", "журнал ошибок: " + Diag.count(this)
+                + " · отчёт можно отправить на GitHub", "", v -> diagDialog());
+        TextView gh = text("Репозиторий: github.com/anridro/liveradar", 13.5f, pal.link, true);
         gh.setPadding(0, dp(8), 0, dp(4));
-        gh.setOnClickListener(v -> openUrl("https://github.com/anridro/liveradar/tree/main/android"));
+        gh.setOnClickListener(v -> openUrl(Diag.REPO));
         ac.addView(gh);
+        TextView is = text("Сообщения об ошибках и пожелания: github.com/anridro/liveradar/issues", 12.5f, pal.link, false);
+        is.setPadding(0, dp(2), 0, dp(4));
+        is.setOnClickListener(v -> openUrl(Diag.REPO + "/issues"));
+        ac.addView(is);
         final String crash = Crash.last(this);
         if (!crash.isEmpty()) {
             TextView ct = text("Последняя ошибка приложения:", 13, pal.err, true);
@@ -1264,6 +1377,149 @@ public class MainActivity extends Activity {
             ac.addView(cb, wrap(0, 8));
         }
         if (scroll != null) scroll.post(() -> scroll.scrollTo(0, y));
+    }
+
+    void quietTime(final boolean from) {
+        int cur = from ? Store.quietFrom(this) : Store.quietTo(this);
+        new android.app.TimePickerDialog(this, (tp, h, m) -> {
+            int v = h * 60 + m;
+            Store.setQuiet(this, true, from ? v : Store.quietFrom(this), from ? Store.quietTo(this) : v);
+            render();
+        }, cur / 60, cur % 60, true).show();
+    }
+
+    // ---------- пауза и остановка проверок ----------
+    void pauseClick() {
+        if (Store.pausedUntil(this) > System.currentTimeMillis()) {
+            Store.setPausedUntil(this, 0);
+            toast("Проверки продолжены");
+            render();
+            return;
+        }
+        final int[] mins = {30, 60, 180, 480, 1440};
+        dialog().setTitle("Пауза проверок")
+                .setItems(new String[]{"30 минут", "1 час", "3 часа", "8 часов", "Сутки"}, (d, w) -> {
+                    long until = System.currentTimeMillis() + mins[w] * 60_000L;
+                    Store.setPausedUntil(this, until);
+                    toast("Пауза до " + Util.hhmm(until) + ". Кнопка ⟳ проверяет и на паузе.");
+                    render();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    void stopClick() {
+        if (Store.stopped(this)) {
+            Store.setStopped(this, false);
+            Store.setPausedUntil(this, 0);
+            CheckJob.schedule(this);
+            toast("Проверки снова включены");
+            render();
+            return;
+        }
+        dialog().setTitle("Остановить проверки?")
+                .setMessage("LiveRadar перестанет проверять каналы в фоне и не будет присылать уведомления, пока вы не нажмёте ▶. "
+                        + "Кнопка ⟳ по-прежнему проверяет вручную.")
+                .setPositiveButton("Остановить", (d, w) -> {
+                    Store.setStopped(this, true);
+                    CheckJob.schedule(this);   // снимает фоновые задания
+                    toast("Проверки остановлены");
+                    render();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    // ---------- обновления ----------
+    void checkUpdate(final boolean manual) {
+        if (manual) toast("Проверяю обновления…");
+        bg.execute(() -> {
+            Updater.Info info;
+            String err = null;
+            try {
+                info = Updater.check(getApplicationContext());
+            } catch (Throwable e) {
+                info = null;
+                err = Util.errorText(e);
+                if (manual) Diag.add(getApplicationContext(), "обновления", err);
+            }
+            final Updater.Info fi = info;
+            final String fe = err;
+            ui.post(() -> {
+                if (!alive()) return;
+                render();
+                if (fi == null) {
+                    if (manual) toast("Не удалось проверить обновления: " + fe);
+                    return;
+                }
+                if (!fi.newer) {
+                    if (manual) toast("Установлена последняя версия " + BuildConfig.VERSION_NAME);
+                    return;
+                }
+                // Сами предлагаем один раз на каждую новую версию.
+                if (!manual && fi.version.equals(Store.prefs(this).getString("updateOffered", ""))) return;
+                Store.prefs(this).edit().putString("updateOffered", fi.version).apply();
+                String notes = fi.notes.replace("**", "").trim();
+                if (notes.length() > 600) notes = notes.substring(0, 600) + "…";
+                dialog().setTitle("Доступна версия " + fi.version)
+                        .setMessage("Установлена " + BuildConfig.VERSION_NAME + ". Скачайте APK и откройте его, чтобы обновить."
+                                + (notes.isEmpty() ? "" : "\n\n" + notes))
+                        .setPositiveButton("Скачать", (d, w) -> openUrl(fi.apkUrl != null ? fi.apkUrl : fi.pageUrl))
+                        .setNeutralButton("Что нового", (d, w) -> openUrl(fi.pageUrl))
+                        .setNegativeButton("Позже", null)
+                        .show();
+            });
+        });
+    }
+
+    // ---------- самодиагностика ----------
+    void diagDialog() {
+        toast("Провожу самодиагностику…");
+        bg.execute(() -> {
+            final String report = Diag.selfTest(getApplicationContext());
+            ui.post(() -> {
+                if (!alive()) return;
+                TextView t = text(report, 11, pal.fg, false);
+                t.setTypeface(Typeface.MONOSPACE);
+                t.setTextIsSelectable(true);
+                t.setPadding(dp(20), dp(8), dp(20), dp(8));
+                ScrollView sv = new ScrollView(this);
+                sv.addView(t);
+                dialog().setTitle("Самодиагностика")
+                        .setView(sv)
+                        .setPositiveButton("Отправить на GitHub", (d, w) -> sendReport(report))
+                        .setNeutralButton("Скопировать", (d, w) -> {
+                            copy(report);
+                            toast("Отчёт скопирован");
+                        })
+                        .setNegativeButton("Закрыть", null)
+                        .show();
+            });
+        });
+    }
+
+    void copy(String s) {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("LiveRadar", s));
+    }
+
+    void sendReport(final String report) {
+        dialog().setTitle("Отчёт на GitHub")
+                .setMessage("Откроется страница отчёта об ошибке на GitHub с уже заполненным отчётом (нужен аккаунт GitHub). "
+                        + "Опишите, что произошло, и нажмите «Create». Отчёт виден всем: в нём нет имён ваших каналов, "
+                        + "но проверьте текст перед отправкой. Полный отчёт также скопирован в буфер обмена.")
+                .setPositiveButton("Открыть GitHub", (d, w) -> {
+                    copy(report);
+                    openUrl(Diag.issueUrl("Ошибка в Android " + Diag.edition(), report));
+                })
+                .setNeutralButton("Очистить журнал", (d, w) -> {
+                    Diag.clear(this);
+                    Crash.clear(this);
+                    toast("Журнал ошибок очищен");
+                    render();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     TextView iconBtn(String s, View.OnClickListener l) {

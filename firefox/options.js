@@ -1,4 +1,5 @@
 let intervalTouched = false;
+let lastState = null, lastReport = '', quietTouched = false;
 
 async function refresh() {
   const state = await send({ type: 'getState' });
@@ -12,10 +13,21 @@ async function refresh() {
   renderList($('#list'), channels, lastResults, {
     emptyText: 'Пока никого не добавили.',
     onDelete: async (ch) => {
+      const r = lastResults[ch.key] || {};
+      const name = r.handle || r.channelTitle || ch.label;
+      if (!confirm(`Удалить канал «${name}»?\n${ch.url.replace(/\/streams$/, '')}\n\nLiveRadar перестанет за ним следить.`)) return;
       await send({ type: 'removeChannel', key: ch.key });
       refresh();
     },
   });
+  lastState = state;
+  if (!quietTouched && state.quiet) {
+    $('#quietOn').checked = !!state.quiet.on; $('#quietFrom').value = state.quiet.from; $('#quietTo').value = state.quiet.to;
+    $('#quietStatus').textContent = state.quiet.on ? (state.quietNow ? `🌙 Сейчас время тишины, до ${state.quiet.to}.` : `Тишина каждый день с ${state.quiet.from} до ${state.quiet.to}.`) : '';
+  }
+  renderControls($('#ctl'), state, refresh, false);
+  $('#ctlState').textContent = checkStateText(state) || `Проверки работают · каждые ${pollMinutes} мин.`;
+  renderAbout($('#about'), state);
 }
 
 function summarize(res) {
@@ -154,7 +166,7 @@ $('#checkNow').onclick = () => withBusy($('#checkNow'), async () => {
 });
 
 ext.storage.onChanged.addListener((changes) => {
-  if (changes.lastResults || changes.channels) refresh();
+  if (changes.lastResults || changes.channels || changes.pausedUntil || changes.stopped || changes.update) refresh();
 });
 
 // ---------- Доступ к сайтам (Firefox) ----------
@@ -179,3 +191,47 @@ if (ext.permissions.onRemoved) ext.permissions.onRemoved.addListener(checkPerms)
 checkPerms();
 
 refresh();
+
+// ---------- обновления и самодиагностика ----------
+$('#checkUpdate').onclick = () => withBusy($('#checkUpdate'), async () => {
+  $('#updStatus').textContent = 'Проверяю…';
+  const r = await send({ type: 'checkUpdate' });
+  if (!r?.ok) { $('#updStatus').textContent = 'Не удалось проверить: ' + (r?.error || 'нет ответа'); return; }
+  $('#updStatus').textContent = r.update.newer
+    ? `Доступна версия ${r.update.latest} (у вас ${lastState?.version}). Как обновить — в инструкции: github.com/anridro/liveradar/blob/main/INSTALL.md`
+    : `Установлена последняя версия ${lastState?.version}.`;
+  refresh();
+});
+
+$('#runDiag').onclick = () => withBusy($('#runDiag'), async () => {
+  $('#diagBox').hidden = false;
+  $('#report').textContent = 'Провожу самодиагностику…';
+  const r = await send({ type: 'diag' });
+  lastReport = r?.ok ? r.report : 'Ошибка: ' + (r?.error || 'нет ответа');
+  $('#report').textContent = lastReport;
+});
+
+$('#copyReport').onclick = async () => {
+  try { await navigator.clipboard.writeText(lastReport); $('#updStatus').textContent = 'Отчёт скопирован.'; }
+  catch { $('#updStatus').textContent = 'Не удалось скопировать: выделите текст отчёта вручную.'; }
+};
+
+$('#sendReport').onclick = async () => {
+  if (!lastReport) return;
+  try { await navigator.clipboard.writeText(lastReport); } catch {}
+  window.open(issueUrl(lastState || {}, lastReport), '_blank');
+};
+
+$('#clearDiag').onclick = async () => {
+  await send({ type: 'clearDiag' });
+  $('#updStatus').textContent = 'Журнал ошибок очищен.';
+  $('#runDiag').click();
+};
+
+// ---------- режим тишины ----------
+['#quietOn', '#quietFrom', '#quietTo'].forEach((id) => $(id).addEventListener('input', () => { quietTouched = true; }));
+$('#saveQuiet').onclick = async () => {
+  await send({ type: 'setQuiet', on: $('#quietOn').checked, from: $('#quietFrom').value, to: $('#quietTo').value });
+  quietTouched = false;
+  refresh();
+};

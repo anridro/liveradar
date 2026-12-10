@@ -48,6 +48,7 @@
 </head>
 <body>
   <h1><img src="icon128.png" alt="">LiveRadar: YouTube · Twitch · Kick</h1>
+  <div class="row"><span id="ctl" class="ctls"></span><span class="muted" id="ctlState"></span></div>
 
   <div id="perm" class="perm" hidden>
     <b>Нужно разрешить доступ к сайтам.</b><br>
@@ -95,6 +96,16 @@
   </div>
   <div class="muted" id="intervalStatus"></div>
 
+  <h2>Режим тишины</h2>
+  <div class="muted">Каждый день в одно и то же время уведомления не приходят (например, ночью). Проверки идут, эфиры видны в окне расширения.</div>
+  <div class="row">
+    <label class="inline"><input id="quietOn" type="checkbox"> включить</label>
+    <span>с</span><input id="quietFrom" type="time" value="23:00">
+    <span>до</span><input id="quietTo" type="time" value="08:00">
+    <button id="saveQuiet" class="primary">Сохранить</button>
+  </div>
+  <div class="muted" id="quietStatus"></div>
+
   <h2>Оформление</h2>
   <div class="muted">Готовые темы — одним нажатием, или подберите свои цвета ниже. Изменения сразу видны здесь и в окне расширения.</div>
   <div class="presets" id="presets"></div>
@@ -109,6 +120,25 @@
   <div class="row">
     <button id="themeReset">Сбросить оформление</button>
     <span class="muted" id="themeStatus"></span>
+  </div>
+
+  <h2>О расширении и самодиагностика</h2>
+  <div class="muted" id="about"></div>
+  <div class="row">
+    <button id="checkUpdate">Проверить обновления</button>
+    <button id="runDiag">Самодиагностика</button>
+    <a href="https://github.com/anridro/liveradar" target="_blank">Репозиторий</a>
+    <a href="https://github.com/anridro/liveradar/issues" target="_blank">Сообщения об ошибках</a>
+  </div>
+  <div class="muted" id="updStatus"></div>
+  <div id="diagBox" hidden>
+    <pre class="report" id="report"></pre>
+    <div class="row">
+      <button id="sendReport" class="primary">Отправить на GitHub</button>
+      <button id="copyReport">Скопировать</button>
+      <button id="clearDiag">Очистить журнал ошибок</button>
+    </div>
+    <div class="muted">Отчёт откроется в форме на GitHub (нужен аккаунт GitHub), его увидят все. Имён ваших каналов в нём нет, но проверьте текст перед отправкой. Полный текст также копируется в буфер обмена.</div>
   </div>
 
   <script src="ui.js"></script>

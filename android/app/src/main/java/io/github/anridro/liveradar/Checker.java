@@ -145,7 +145,13 @@ public final class Checker {
 
     /** Синхронная проверка (не из главного потока). */
     public static void checkAll(Context ctx) {
+        checkAll(ctx, true);
+    }
+
+    /** manual = false: проверка по расписанию, её не делаем на паузе и после «Стоп». */
+    public static void checkAll(Context ctx, boolean manual) {
         final Context c = ctx.getApplicationContext();
+        if (!manual && !Store.autoChecks(c)) return;
         synchronized (RUN) {
             running = true;
             broadcast(c);
@@ -172,11 +178,18 @@ public final class Checker {
                     for (Channel ch : Store.channels(c)) {
                         Result r = fresh.containsKey(ch.key) ? fresh.get(ch.key) : cur.get(ch.key);
                         if (r != null) merged.put(ch.key, r);
+                        // в журнал — новые ошибки (без имени канала: журнал уходит в публичный отчёт)
+                        Result was = prev.get(ch.key);
+                        if (r != null && r.error != null && fresh.containsKey(ch.key)
+                                && (was == null || !r.error.equals(was.error))) {
+                            Diag.add(c, "проверка " + ch.platform, r.error);
+                        }
                     }
                     Store.saveResults(c, merged);
                 }
             } catch (Throwable e) {
                 Crash.log(c, e);
+                Diag.add(c, "проверка", Util.errorText(e));
             } finally {
                 running = false;
                 LiveWidget.updateAll(c);

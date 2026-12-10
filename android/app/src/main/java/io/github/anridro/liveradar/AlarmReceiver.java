@@ -13,7 +13,7 @@ public class AlarmReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         int min = Store.interval(context);
         if (min < 15) {
-            CheckJob.runNow(context);
+            if (Store.autoChecks(context)) CheckJob.runNow(context, false);
             set(context, min);
         }
     }

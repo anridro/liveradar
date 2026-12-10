@@ -33,7 +33,7 @@ public class WidgetService extends RemoteViewsService {
         @Override
         public void onDataSetChanged() {
             res = Store.results(c);
-            live = Store.liveSorted(Store.channels(c), res);
+            live = Store.liveVisible(c, Store.channels(c), res);
         }
 
         @Override public void onDestroy() { }

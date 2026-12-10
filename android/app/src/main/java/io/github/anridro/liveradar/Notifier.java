@@ -32,6 +32,7 @@ public final class Notifier {
     }
 
     public static void live(Context c, Channel ch, Result r) {
+        if (Store.inQuiet(c)) return;   // режим тишины: эфир виден в приложении и виджете, но без уведомления
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null || !nm.areNotificationsEnabled()) return;
         ensureChannels(c);
@@ -58,6 +59,7 @@ public final class Notifier {
     }
 
     public static void ended(Context c, Channel ch, Result prev) {
+        if (Store.inQuiet(c)) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null || !nm.areNotificationsEnabled()) return;
         ensureChannels(c);

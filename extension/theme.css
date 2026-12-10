@@ -77,3 +77,14 @@ li { display: flex; gap: 10px; border-bottom: 1px solid var(--line); }
 .island .viewers { color: var(--island-link); }
 .rest-title { font-size: 11px; color: var(--muted); margin: 4px 2px 4px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
 ul.rest li.live { background: none; }
+
+/* Пауза/стоп, меню паузы, скрытые эфиры */
+.pausemenu { position: absolute; z-index: 50; display: flex; flex-direction: column; gap: 4px; padding: 6px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+.pausemenu button { padding: 6px 12px; text-align: left; }
+button.ctl { padding: 2px 9px; font-size: 12px !important; white-space: nowrap; background: rgba(255,255,255,.2); color: var(--btn-fg); border-color: transparent; font-size: 14px; line-height: 20px; }
+.ctls { display: inline-flex; gap: 6px; }
+a.hiddenlink { display: block; margin: -4px 2px 10px; font-size: 12px; color: var(--link); }
+pre.report { white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; font: 12px ui-monospace, monospace;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+input[type=time] { padding: 8px; background: var(--input); color: var(--fg); border: 1.5px solid var(--line); border-radius: 10px; font: inherit; }

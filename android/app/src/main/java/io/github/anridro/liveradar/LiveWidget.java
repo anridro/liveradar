@@ -27,7 +27,7 @@ public class LiveWidget extends AppWidgetProvider {
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
         if (ACTION_REFRESH.equals(intent.getAction())) {
-            CheckJob.runNow(context);
+            CheckJob.runNow(context, true);
             AppWidgetManager mgr = AppWidgetManager.getInstance(context);
             for (int id : ids(context)) {
                 RemoteViews v = build(context, id);
@@ -44,7 +44,7 @@ public class LiveWidget extends AppWidgetProvider {
     static RemoteViews build(Context c, int widgetId) {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_live);
 
-        List<Channel> live = Store.liveSorted(Store.channels(c), Store.results(c));
+        List<Channel> live = Store.liveVisible(c, Store.channels(c), Store.results(c));
         v.setTextViewText(R.id.w_title, live.isEmpty() ? c.getString(R.string.app_name) : "🔴 В эфире: " + live.size());
         long last = Store.lastCheck(c);
         v.setTextViewText(R.id.w_updated, Checker.isRunning() ? "обновляю…" : last > 0 ? Util.hhmm(last) : "");

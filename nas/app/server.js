@@ -13,6 +13,8 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
+const APP_VERSION = '1.6.0';
+const REPO = 'https://github.com/anridro/liveradar';
 
 // ---------- Файл настроек config.env (для запуска без Docker) ----------
 // Строки вида КЛЮЧ=значение; # — комментарий. Переменные окружения (Docker/Portainer)
@@ -65,7 +67,50 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 // ---------- Хранилище (JSON-файл) ----------
-let state = { channels: [], results: {}, pollMinutes: ENV.defaultPoll, tgOffset: 0 };
+let state = { channels: [], results: {}, pollMinutes: ENV.defaultPoll, tgOffset: 0,
+  pausedUntil: 0, stopped: false, dismissed: {}, diagLog: [], update: {}, quiet: { on: false, from: '23:00', to: '08:00' } };
+
+// ---------- Режим тишины: каждый день в одно и то же время без уведомлений (по часовому поясу TZ) ----------
+const hmToMin = (t) => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; };
+function inQuiet() {
+  const q = state.quiet || {};
+  if (!q.on) return false;
+  const a = hmToMin(q.from), b = hmToMin(q.to);
+  if (a < 0 || b < 0 || a === b) return false;
+  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: ENV.tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).split(':').map(Number);
+  const n = h * 60 + m;
+  return a < b ? n >= a && n < b : n >= a || n < b;
+}
+function setQuiet(on, from, to) {
+  const ok = (t) => hmToMin(t) >= 0 && hmToMin(t) < 1440;
+  state.quiet = { on: !!on, from: ok(from) ? from.padStart(5, '0') : '23:00', to: ok(to) ? to.padStart(5, '0') : '08:00' };
+  saveState();
+  return state.quiet;
+}
+
+// ---------- Журнал ошибок (последние 60; повтор подряд увеличивает счётчик) ----------
+function diag(src, msg) {
+  msg = String(msg || '').slice(0, 1500);
+  if (!msg) return;
+  state.diagLog = state.diagLog || [];
+  const last = state.diagLog[state.diagLog.length - 1];
+  if (last && last.s === src && last.m === msg) { last.t = Date.now(); last.n = (last.n || 1) + 1; }
+  else state.diagLog.push({ t: Date.now(), s: src, m: msg });
+  state.diagLog = state.diagLog.slice(-60);
+}
+const autoChecks = () => !state.stopped && Date.now() >= (state.pausedUntil || 0);
+function checkStateText() {
+  if (state.stopped) return 'остановлены';
+  if (state.pausedUntil > Date.now()) return 'пауза до ' + formatTime(state.pausedUntil);
+  return 'работают';
+}
+// Скрыть эфир с плашки веб-страницы до конца этой трансляции.
+const isHidden = (key, r) => !!(r && r.live && state.dismissed && state.dismissed[key] != null && state.dismissed[key] === (r.videoId || ''));
+function pruneDismissed() {
+  const out = {};
+  for (const k in state.dismissed || {}) if (isHidden(k, state.results[k])) out[k] = state.dismissed[k];
+  state.dismissed = out;
+}
 
 function loadState() {
   try {
@@ -357,6 +402,7 @@ function liveCaption(ch, r) {
 }
 
 async function notifyLive(ch, r) {
+  if (inQuiet()) return;   // режим тишины: эфир виден на веб-странице и в табло, но без сообщения
   const caption = liveCaption(ch, r);
   const reply_markup = r.url ? { inline_keyboard: [[{ text: '▶️ Смотреть', url: r.url }]] } : undefined;
   await broadcast(async (chat_id) => {
@@ -374,6 +420,7 @@ async function notifyLive(ch, r) {
 }
 
 async function notifyEnd(ch, prev) {
+  if (inQuiet()) return;
   const dur = prev.startedAt ? ` — длился ${formatDuration(Date.now() - prev.startedAt)}` : '';
   const text = `⚫ <b>${esc(nameOf(ch, prev))}</b> (${pfName(ch)}) завершил эфир${dur}`;
   await broadcast((chat_id) => tg('sendMessage', { chat_id, text, parse_mode: 'HTML', disable_notification: true }));
@@ -452,13 +499,17 @@ async function doCheckAll() {
   const worker = async () => {
     while (i < channels.length) {
       const ch = channels[i++];
-      const r = await checkChannel(ch, state.results[ch.key] || {});
+      const was = state.results[ch.key] || {};
+      const r = await checkChannel(ch, was);
       // Канал могли удалить во время проверки.
       if (state.channels.some((c) => c.key === ch.key)) state.results[ch.key] = r;
+      // в журнал — новые ошибки (без имени канала: журнал уходит в публичный отчёт)
+      if (r.error && r.error !== was.error) diag('проверка ' + Platforms.platformOf(ch), r.error);
     }
   };
   await Promise.all(Array.from({ length: CHECK_CONCURRENCY }, worker));
   state.lastCheckAt = Date.now();
+  pruneDismissed();
   await updateBoards();
   await saveState();
 }
@@ -521,7 +572,7 @@ async function updateBoards(force = false) {
         delete state.boards[chat_id];
       }
     } catch (e) {
-      log('Табло эфиров:', e.message);
+      log('Табло эфиров:', e.message); diag('табло Telegram', e.message);
     }
   }
 }
@@ -531,7 +582,7 @@ function checkAll() {
   if (checkPromise) { rerun = true; return checkPromise; }
   checkPromise = (async () => {
     try { do { rerun = false; await doCheckAll(); } while (rerun); }
-    catch (e) { log('Ошибка проверки:', e); }
+    catch (e) { log('Ошибка проверки:', e); diag('проверка', e.stack || e.message); }
     finally { checkPromise = null; }
   })();
   return checkPromise;
@@ -540,7 +591,11 @@ function checkAll() {
 let pollTimer = null;
 function schedule() {
   clearTimeout(pollTimer);
-  pollTimer = setTimeout(async () => { await checkAll(); schedule(); }, state.pollMinutes * 60000);
+  pollTimer = setTimeout(async () => {
+    if (autoChecks()) await checkAll();   // на паузе и после «Стоп» проверки по расписанию пропускаются
+    maybeUpdate();
+    schedule();
+  }, state.pollMinutes * 60000);
   state.nextCheckAt = Date.now() + state.pollMinutes * 60000;
 }
 
@@ -549,6 +604,70 @@ function setPollMinutes(m) {
   saveState();
   schedule();
   return state.pollMinutes;
+}
+
+// ---------- Проверка обновлений: версия в server.js на GitHub ----------
+function cmpVer(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
+async function checkUpdate() {
+  const res = await fetch('https://raw.githubusercontent.com/anridro/liveradar/main/nas/app/server.js', { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error('GitHub: HTTP ' + res.status);
+  const m = (await res.text()).match(/const APP_VERSION = '([^']+)'/);
+  if (!m) throw new Error('не удалось узнать версию на GitHub');
+  state.update = { checked: Date.now(), latest: m[1], newer: cmpVer(m[1], APP_VERSION) > 0 };
+  saveState();
+  return state.update;
+}
+function maybeUpdate() {
+  if (Date.now() - ((state.update || {}).checked || 0) > 864e5) checkUpdate().catch((e) => diag('обновления', e.message));
+}
+
+// ---------- Самодиагностика ----------
+async function probe(url, opts) {
+  const t = Date.now();
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA }, ...opts, signal: AbortSignal.timeout(15000) });
+    return (r.ok ? 'ok' : 'ОШИБКА: HTTP ' + r.status) + `, ${Date.now() - t} мс`;
+  } catch (e) {
+    return `ОШИБКА: ${e.name === 'TimeoutError' ? 'таймаут' : e.message}${e.cause?.code ? ' (' + e.cause.code + ')' : ''} (${Date.now() - t} мс)`;
+  }
+}
+async function selfTest() {
+  const L = [];
+  L.push(`LiveRadar NAS ${APP_VERSION}`, `Node.js ${process.version}, ${process.platform}/${process.arch}, работает ${Math.round(process.uptime() / 60)} мин.`,
+    'Время: ' + new Date().toLocaleString('ru-RU', { timeZone: ENV.tz }) + ' (' + ENV.tz + ')', '');
+  L.push('— Настройки');
+  L.push('Telegram: ' + (TG ? `токен задан, чатов: ${ENV.chatIds.length}` : 'токен не задан'));
+  L.push('Kick API-ключ: ' + (ENV.kickClientId ? 'задан' : 'не задан'));
+  let writable = 'да';
+  try { fs.accessSync(ENV.dataDir, fs.constants.W_OK); } catch { writable = 'НЕТ'; }
+  L.push(`Папка данных: ${ENV.dataDir} (запись: ${writable})`, 'Пароль на веб-страницу: ' + (ENV.webPassword ? 'задан' : 'нет'), '');
+  L.push('— Проверки');
+  const by = {}, err = {};
+  for (const ch of state.channels) {
+    const p = Platforms.platformOf(ch);
+    by[p] = (by[p] || 0) + 1;
+    const r = state.results[ch.key];
+    if (r && r.error) (err[p] = err[p] || []).push(r.error);
+  }
+  L.push('Каналов: ' + state.channels.length + ' ' + JSON.stringify(by));
+  for (const p in err) L.push(`С ошибкой (${p}): ${err[p].length}, например: ${err[p][0]}`);
+  L.push(`Интервал: ${state.pollMinutes} мин; состояние: ${checkStateText()}`);
+  L.push('Режим тишины: ' + (state.quiet?.on ? `${state.quiet.from}–${state.quiet.to}` + (inQuiet() ? ' (сейчас тишина)' : '') : 'выключен'));
+  L.push('Последняя проверка: ' + (state.lastCheckAt ? new Date(state.lastCheckAt).toLocaleString('ru-RU', { timeZone: ENV.tz }) : 'не было'), '');
+  L.push('— Доступность');
+  L.push('YouTube: ' + await probe('https://www.youtube.com/robots.txt'));
+  L.push('Twitch: ' + await probe('https://gql.twitch.tv/gql', { method: 'POST', headers: { 'Client-Id': 'kimne78kx3ncx6brgo4mv6wki5h1ko', 'Content-Type': 'text/plain;charset=UTF-8', 'User-Agent': UA }, body: '{"query":"query{user(login:\\"twitch\\"){id}}"}' }));
+  L.push('Kick: ' + await probe('https://kick.com/api/v2/channels/kick', { headers: { Accept: 'application/json', 'User-Agent': UA } }));
+  if (TG) L.push('Telegram API: ' + await probe(`${TG}/getMe`));
+  L.push('GitHub (обновления): ' + await probe('https://raw.githubusercontent.com/anridro/liveradar/main/README.md'));
+  const lg = (state.diagLog || []).slice().reverse();
+  L.push('', `— Журнал ошибок (${lg.length}, новые сверху)`);
+  for (const e of lg.slice(0, 25)) L.push(new Date(e.t).toLocaleString('ru-RU', { timeZone: ENV.tz }) + ' · ' + e.s + (e.n > 1 ? ` (×${e.n})` : '') + '\n' + e.m);
+  return L.join('\n');
 }
 
 const exportText = () =>
@@ -589,6 +708,10 @@ const HELP = [
   '/interval N — интервал проверки, мин',
   '/export — выгрузить список в .txt',
   '/board — перевыложить табло «Сейчас в эфире» внизу чата',
+  '/pause N — пауза проверок на N минут (без числа — на час), /resume — продолжить',
+  '/stop — остановить проверки до /resume',
+  '/quiet 23:00-08:00 — режим тишины каждый день (без уведомлений), /quiet off — выключить',
+  '/diag — самодиагностика и журнал ошибок, /version — версия и обновления',
   'Пришлите .txt-файл — каналы из него будут добавлены.',
 ].join('\n');
 
@@ -706,6 +829,42 @@ async function handleUpdate(u) {
       await saveState();
       return;
     }
+    case '/pause': {
+      const m = Math.max(1, Math.min(10080, Number(rest[0]) || 60));
+      state.pausedUntil = Date.now() + m * 60000; saveState();
+      return reply(chatId, `⏸ Пауза проверок до ${formatTime(state.pausedUntil)}. Продолжить: /resume`);
+    }
+    case '/resume': case '/start_checks':
+      state.pausedUntil = 0; state.stopped = false; saveState();
+      return reply(chatId, '▶ Проверки снова работают.');
+    case '/quiet': {
+      if (!arg) {
+        const q = state.quiet || {};
+        return reply(chatId, q.on ? `🌙 Режим тишины: ${q.from}–${q.to}${inQuiet() ? ' (сейчас тишина)' : ''}. Выключить: /quiet off` : 'Режим тишины выключен. Включить: /quiet 23:00-08:00');
+      }
+      if (/^(off|выкл|0|нет)$/i.test(arg)) { setQuiet(false, state.quiet?.from, state.quiet?.to); return reply(chatId, 'Режим тишины выключен.'); }
+      const m = arg.match(/(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})/);
+      if (!m) return reply(chatId, 'Пример: /quiet 23:00-08:00');
+      const q = setQuiet(true, m[1], m[2]);
+      return reply(chatId, `🌙 Режим тишины каждый день с ${q.from} до ${q.to}: уведомлений не будет, табло обновляется.`);
+    }
+    case '/stop':
+      state.stopped = true; saveState();
+      return reply(chatId, '⏹ Проверки остановлены. Включить: /resume');
+    case '/version': {
+      let u = state.update || {};
+      try { u = await checkUpdate(); } catch (e) { diag('обновления', e.message); }
+      return reply(chatId, `LiveRadar NAS ${APP_VERSION}` + (u.newer ? `\nДоступна версия ${u.latest}: ${REPO}/tree/main/nas` : u.latest ? '\nЭто последняя версия.' : '') + `\n${REPO}`);
+    }
+    case '/diag': {
+      await reply(chatId, 'Провожу самодиагностику…');
+      const rep = await selfTest();
+      const fd = new FormData();
+      fd.append('chat_id', chatId);
+      fd.append('caption', 'Отчёт самодиагностики. Отправить разработчику: ' + REPO + '/issues/new?template=bug.yml');
+      fd.append('document', new Blob([rep], { type: 'text/plain' }), `liveradar-diag-${new Date().toISOString().slice(0, 10)}.txt`);
+      return tg('sendDocument', fd, 30000);
+    }
     case '/check':
       await reply(chatId, 'Проверяю…');
       await checkAll();
@@ -756,7 +915,7 @@ async function pollTelegram() {
       const updates = await tg('getUpdates', { offset: state.tgOffset || 0, timeout: 50, allowed_updates: ['message'] }, 65000);
       for (const u of updates) {
         state.tgOffset = u.update_id + 1;
-        try { await handleUpdate(u); } catch (e) { log('Команда бота:', e.message); }
+        try { await handleUpdate(u); } catch (e) { log('Команда бота:', e.message); diag('Telegram-команда', e.message); }
       }
       if (updates.length) saveState();
     } catch (e) {
@@ -795,6 +954,8 @@ const publicState = () => ({
   channels: state.channels,
   results: state.results,
   pollMinutes: state.pollMinutes,
+  pausedUntil: state.pausedUntil || 0, stopped: !!state.stopped, dismissed: state.dismissed || {},
+  update: state.update || {}, quiet: state.quiet || {}, quietNow: inQuiet(), version: APP_VERSION, repo: REPO, logCount: (state.diagLog || []).length,
   lastCheckAt: state.lastCheckAt || null,
   nextCheckAt: state.nextCheckAt || null,
   telegram: { configured: !!TG, chats: ENV.chatIds.length },
@@ -846,6 +1007,35 @@ const server = http.createServer(async (req, res) => {
       await checkAll();
       return sendJson(res, 200, { ok: true });
     }
+    if (req.method === 'POST' && p === '/api/pause') {
+      const b = await body();
+      const m = Math.max(0, Number(b.minutes) || 0);
+      state.pausedUntil = m ? Date.now() + m * 60000 : 0; saveState();
+      return sendJson(res, 200, publicState());
+    }
+    if (req.method === 'POST' && p === '/api/quiet') {
+      const b = await body();
+      setQuiet(b.on, b.from, b.to);
+      return sendJson(res, 200, publicState());
+    }
+    if (req.method === 'POST' && p === '/api/stop') {
+      const b = await body();
+      state.stopped = !!b.stopped; state.pausedUntil = 0; saveState();
+      return sendJson(res, 200, publicState());
+    }
+    if (req.method === 'POST' && p === '/api/dismiss') {
+      const b = await body();
+      state.dismissed = state.dismissed || {};
+      if (b.key) state.dismissed[b.key] = b.videoId || ''; else state.dismissed = {};
+      saveState();
+      return sendJson(res, 200, publicState());
+    }
+    if (req.method === 'GET' && p === '/api/diag') return sendJson(res, 200, { ok: true, report: await selfTest() });
+    if (req.method === 'POST' && p === '/api/diag/clear') { state.diagLog = []; saveState(); return sendJson(res, 200, { ok: true }); }
+    if (req.method === 'POST' && p === '/api/update-check') {
+      try { return sendJson(res, 200, { ok: true, update: await checkUpdate() }); }
+      catch (e) { diag('обновления', e.message); return sendJson(res, 200, { ok: false, error: e.message }); }
+    }
     if (req.method === 'POST' && p === '/api/test-telegram') {
       if (!TG || !ENV.chatIds.length) return sendJson(res, 200, { ok: false, error: 'Не заданы TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID' });
       const errors = [];
@@ -876,8 +1066,12 @@ if (require.main === module) {
   server.listen(ENV.port, () => log(`Веб-интерфейс: http://<IP этого устройства>:${ENV.port}`));
   if (!TG) log('TELEGRAM_BOT_TOKEN не задан — уведомления отключены');
   else if (!ENV.chatIds.length) log('TELEGRAM_CHAT_ID не задан — напишите боту /start, он пришлёт ваш chat_id');
+  process.on('uncaughtException', (e) => { log('Сбой:', e); diag('сбой сервера', e.stack || e.message); saveState(); });
+  process.on('unhandledRejection', (e) => { log('Сбой:', e); diag('сбой сервера', (e && (e.stack || e.message)) || String(e)); });
+  log('LiveRadar NAS', APP_VERSION);
   pollTelegram();
-  checkAll().finally(schedule);
+  (autoChecks() ? checkAll() : Promise.resolve()).finally(schedule);
+  maybeUpdate();
   const stop = async () => { await saveState(); process.exit(0); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);

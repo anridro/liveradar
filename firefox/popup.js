@@ -7,10 +7,16 @@ async function render() {
   const { channels, lastResults, pollMinutes } = state;
   renderList($('#list'), channels, lastResults, {
     emptyText: 'Нет каналов. Откройте настройки.',
+    dismissed: state.dismissed,
+    onHide: async (ch, r) => { await send({ type: 'dismiss', key: ch.key, videoId: r.videoId || '' }); render(); },
+    onUnhide: async () => { await send({ type: 'undismiss' }); render(); },
   });
+  renderControls($('#ctl'), state, render, true);
+  renderAbout($('#about'), state);
   const live = channels.filter((c) => lastResults[c.key]?.live).length;
-  $('#status').textContent =
-    `В эфире: ${live} из ${channels.length} · проверка каждые ${pollMinutes} мин.`;
+  const cs = checkStateText(state);
+  $('#status').textContent = (cs ? cs + ' · ' : '') +
+    `В эфире: ${live} из ${channels.length} · проверка каждые ${pollMinutes} мин. ✕ на эфире скрывает его до конца трансляции; удалить канал — в настройках.`;
   if (!(await hasHostAccess())) {
     $('#status').textContent = '⚠️ Нет доступа к сайтам — откройте «Настройки» и нажмите «Разрешить доступ».';
   }
@@ -29,7 +35,7 @@ $('#openOptions').onclick = () => ext.runtime.openOptionsPage();
 
 // Обновляем, если фоновая проверка завершилась, пока popup открыт.
 ext.storage.onChanged.addListener((changes) => {
-  if (changes.lastResults || changes.channels) render();
+  if (changes.lastResults || changes.channels || changes.pausedUntil || changes.stopped || changes.dismissed || changes.update) render();
 });
 
 render();

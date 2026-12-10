@@ -70,6 +70,10 @@ public final class Util {
         return "проверено " + new java.text.SimpleDateFormat("d MMM HH:mm", RU).format(new java.util.Date(ts));
     }
 
+    public static String dateTime(long ts) {
+        return new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss", RU).format(new java.util.Date(ts));
+    }
+
     public static String hhmm(long ts) {
         return new java.text.SimpleDateFormat("HH:mm", RU).format(new java.util.Date(ts));
     }

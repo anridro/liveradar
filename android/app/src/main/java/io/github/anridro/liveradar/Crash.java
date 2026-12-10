@@ -18,6 +18,8 @@ public final class Crash {
                     + " · Android " + android.os.Build.VERSION.RELEASE + "\n" + sw;
             if (text.length() > 6000) text = text.substring(0, 6000);
             Store.prefs(c).edit().putString("lastCrash", text).commit();
+            String[] ls = sw.toString().split("\n", 3);
+            Diag.add(c, "сбой приложения", ls.length > 1 ? ls[0] + " " + ls[1].trim() : ls[0]);
         } catch (Throwable ignored) { }
     }
 

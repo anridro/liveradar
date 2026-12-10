@@ -104,9 +104,15 @@ function renderChannelItem(ch, r, opts = {}) {
   body.appendChild(meta);
   li.appendChild(body);
 
-  if (opts.onDelete) {
+  if (opts.onHide && r.live) {
+    // Крестик на плашке эфира: скрыть до конца этой трансляции, канал остаётся в списке.
+    const x = el('button', 'del', '✕');
+    x.title = 'Скрыть до конца эфира (канал останется в списке)';
+    x.onclick = opts.onHide;
+    li.appendChild(x);
+  } else if (opts.onDelete) {
     const del = el('button', 'del', '✕');
-    del.title = 'Удалить';
+    del.title = 'Удалить канал из списка';
     del.onclick = opts.onDelete;
     li.appendChild(del);
   }
@@ -146,10 +152,14 @@ function renderList(box, channels, lastResults, opts = {}) {
     box.appendChild(el('div', 'muted', opts.emptyText || 'Нет каналов.'));
     return;
   }
-  const live = channels.filter((c) => lastResults[c.key]?.live).sort((a, b) => sortLive(a, b, lastResults));
+  const dis = opts.dismissed || {};
+  const isHidden = (c) => { const r = lastResults[c.key]; return !!(r && r.live && dis[c.key] != null && dis[c.key] === (r.videoId || '')); };
+  const live = channels.filter((c) => lastResults[c.key]?.live && !isHidden(c)).sort((a, b) => sortLive(a, b, lastResults));
   const rest = channels.filter((c) => !lastResults[c.key]?.live);
+  const hiddenN = channels.filter(isHidden).length;
   const item = (ch) => renderChannelItem(ch, lastResults[ch.key] || {}, {
     onDelete: opts.onDelete ? () => opts.onDelete(ch) : null,
+    onHide: opts.onHide ? () => opts.onHide(ch, lastResults[ch.key] || {}) : null,
   });
 
   // Островок эфиров
@@ -165,6 +175,12 @@ function renderList(box, channels, lastResults, opts = {}) {
     island.appendChild(ul);
   }
   box.appendChild(island);
+  if (hiddenN && opts.onUnhide) {
+    const h = el('a', 'muted hiddenlink', `Скрыто эфиров: ${hiddenN} · показать снова`);
+    h.href = '#';
+    h.onclick = (e) => { e.preventDefault(); opts.onUnhide(); };
+    box.appendChild(h);
+  }
 
   // Остальные каналы
   if (rest.length) {
@@ -174,4 +190,89 @@ function renderList(box, channels, lastResults, opts = {}) {
     box.appendChild(ul);
   }
   tickTimers();
+}
+
+// ---------- пауза / стоп, версия, обновления, самодиагностика (popup и настройки) ----------
+const LR_API = globalThis.browser || globalThis.chrome;
+const LR_REPO = 'https://github.com/anridro/liveradar';
+
+function hhmm(t) { return new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
+
+function checkStateText(st) {
+  const q = st.quietNow && st.quiet ? `🌙 тишина до ${st.quiet.to}` : '';
+  if (st.stopped) return '⏹ проверки остановлены' + (q ? ' · ' + q : '');
+  if (st.pausedUntil > Date.now()) return `⏸ пауза до ${hhmm(st.pausedUntil)}` + (q ? ' · ' + q : '');
+  return q;
+}
+
+// Меню длительности паузы рядом с кнопкой.
+function pauseMenu(anchor, onPick) {
+  document.querySelectorAll('.pausemenu').forEach((m) => m.remove());
+  const m = el('div', 'pausemenu');
+  for (const [min, t] of [[30, '30 минут'], [60, '1 час'], [180, '3 часа'], [480, '8 часов'], [1440, 'Сутки']]) {
+    const b = el('button', null, t);
+    b.onclick = () => { m.remove(); onPick(min); };
+    m.appendChild(b);
+  }
+  const r = anchor.getBoundingClientRect();
+  m.style.top = (r.bottom + window.scrollY + 4) + 'px';
+  m.style.left = Math.max(4, Math.min(r.left + window.scrollX, document.documentElement.clientWidth - 150)) + 'px';
+  document.body.appendChild(m);
+  setTimeout(() => document.addEventListener('click', function off(e) {
+    if (!m.contains(e.target)) { m.remove(); document.removeEventListener('click', off); }
+  }), 0);
+}
+
+/** Кнопки «Пауза» и «Стоп» (compact — значки для окна расширения). after() — перерисовать. */
+function renderControls(box, st, after, compact) {
+  box.innerHTML = '';
+  const mk = (icon, text, title, fn) => {
+    const b = el('button', compact ? 'ctl' : null, `${icon} ${text}`);
+    b.title = title;
+    b.onclick = fn;
+    box.appendChild(b);
+  };
+  if (st.stopped) {
+    mk('▶', compact ? 'Включить' : 'Включить проверки', 'Включить проверки', async () => { await send({ type: 'setStopped', stopped: false }); after(); });
+    return;
+  }
+  if (st.pausedUntil > Date.now()) {
+    mk('▶', 'Продолжить', `Пауза до ${hhmm(st.pausedUntil)} — продолжить сейчас`, async () => { await send({ type: 'setPause', minutes: 0 }); after(); });
+  } else {
+    mk('⏸', 'Пауза', 'Пауза проверок', (e) => {
+      e.stopPropagation();
+      pauseMenu(e.currentTarget, async (min) => { await send({ type: 'setPause', minutes: min }); after(); });
+    });
+  }
+  mk('⏹', 'Стоп', 'Остановить проверки', async () => {
+    if (!confirm('Остановить проверки? LiveRadar перестанет проверять каналы и присылать уведомления, пока вы не включите их снова. Кнопка «Проверить» работает и при остановке.')) return;
+    await send({ type: 'setStopped', stopped: true });
+    after();
+  });
+}
+
+/** Строка «версия · обновление · репозиторий». */
+function renderAbout(box, st) {
+  box.innerHTML = '';
+  box.appendChild(document.createTextNode(`LiveRadar ${st.browser || ''} ${st.version || ''}`));
+  const up = st.update || {};
+  if (up.newer) {
+    box.appendChild(document.createTextNode(' · '));
+    const a = el('a', 'upd', `доступна ${up.latest}`);
+    a.href = LR_REPO + '/blob/main/INSTALL.md';
+    a.target = '_blank';
+    box.appendChild(a);
+  }
+  box.appendChild(document.createTextNode(' · '));
+  const g = el('a', null, 'GitHub');
+  g.href = LR_REPO;
+  g.target = '_blank';
+  box.appendChild(g);
+}
+
+function issueUrl(st, report) {
+  let r = report;
+  if (r.length > 5500) r = r.slice(0, 5500) + '\n… (полный текст скопирован в буфер обмена — вставьте его ниже)';
+  const app = `${st.browser} ${st.version}`;
+  return `${LR_REPO}/issues/new?template=bug.yml&title=${encodeURIComponent('Ошибка в ' + app)}&app=${encodeURIComponent(app)}&log=${encodeURIComponent(r)}`;
 }

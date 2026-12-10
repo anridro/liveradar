@@ -46,11 +46,21 @@
     .del { border: none; color: var(--accent); font-size: 16px; align-self: center; padding: 4px 8px; }
     label.inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
     #tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    #ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+    #ctl select { padding: 7px; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 4px; }
+    .state { font-weight: 600; }
+    a.hiddenlink { display: block; font-size: 12px; margin: -6px 2px 10px; color: #3a8ee6; }
+    .manage li { padding: 6px 4px; align-items: center; }
+    pre.report { white-space: pre-wrap; word-break: break-word; max-height: 380px; overflow: auto; font: 12px ui-monospace, monospace;
+      border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+    .upd { color: var(--accent); font-weight: 600; }
+    input[type=time] { padding: 6px; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 4px; }
   </style>
 </head>
 <body>
   <h1>🔴 LiveRadar <span class="muted" style="font-size:14px;font-weight:normal">YouTube · Twitch · Kick</span></h1>
   <div class="muted" id="summary"></div>
+  <div id="ctl"></div>
 
   <h2>Каналы <span id="count" class="muted"></span></h2>
   <div class="row" id="tabs">
@@ -88,6 +98,39 @@
     <button id="testTg">Тест Telegram</button>
   </div>
   <div class="muted" id="setStatus"></div>
+
+  <h2>Режим тишины</h2>
+  <div class="muted">Каждый день в одно и то же время (по часовому поясу TZ) бот не присылает уведомлений об эфирах, например ночью. Проверки идут, табло и эта страница обновляются. В Telegram: /quiet 23:00-08:00, /quiet off.</div>
+  <div class="row">
+    <label class="inline"><input id="quietOn" type="checkbox"> включить</label>
+    <span>с</span><input id="quietFrom" type="time" value="23:00">
+    <span>до</span><input id="quietTo" type="time" value="08:00">
+    <button id="saveQuiet" class="primary">Сохранить</button>
+  </div>
+  <div class="muted" id="quietStatus"></div>
+
+  <h2>Удаление каналов</h2>
+  <div class="muted">Удалить канал можно только здесь. ✕ на плашке эфира выше лишь скрывает этот эфир до его конца.</div>
+  <ul class="manage" id="manage"></ul>
+
+  <h2>О программе и самодиагностика</h2>
+  <div class="muted" id="about"></div>
+  <div class="row">
+    <button id="checkUpdate">Проверить обновления</button>
+    <button id="runDiag">Самодиагностика</button>
+    <a href="https://github.com/anridro/liveradar" target="_blank" rel="noopener">Репозиторий</a>
+    <a href="https://github.com/anridro/liveradar/issues" target="_blank" rel="noopener">Сообщения об ошибках</a>
+  </div>
+  <div class="muted" id="updStatus"></div>
+  <div id="diagBox" hidden>
+    <pre class="report" id="report"></pre>
+    <div class="row">
+      <button id="sendReport" class="primary">Отправить на GitHub</button>
+      <button id="copyReport">Скопировать</button>
+      <button id="clearDiag">Очистить журнал ошибок</button>
+    </div>
+    <div class="muted">Отчёт откроется в форме на GitHub (нужен аккаунт GitHub) и будет виден всем. Имён каналов и токенов в нём нет, но проверьте текст перед отправкой. В Telegram тот же отчёт присылает команда /diag.</div>
+  </div>
 
 <script>
 const $ = (s) => document.querySelector(s);
@@ -135,12 +178,22 @@ function render() {
     ? (S.telegram.chats ? `Telegram: подключён (${S.telegram.chats} чат.)` : 'Telegram: не задан TELEGRAM_CHAT_ID')
     : 'Telegram: не задан TELEGRAM_BOT_TOKEN');
   $('#summary').textContent = sum.join(' · ');
+  renderCtl();
+  renderAbout();
+  renderManage();
+  if (!quietTouched && S.quiet) {
+    $('#quietOn').checked = !!S.quiet.on; $('#quietFrom').value = S.quiet.from || '23:00'; $('#quietTo').value = S.quiet.to || '08:00';
+    $('#quietStatus').textContent = S.quiet.on ? (S.quietNow ? `🌙 Сейчас время тишины, до ${S.quiet.to}.` : `Тишина каждый день с ${S.quiet.from} до ${S.quiet.to}.`) : '';
+  }
   if (!intervalTouched) $('#interval').value = S.pollMinutes;
 
   const box = $('#list');
   box.innerHTML = '';
   if (!channels.length) { box.appendChild(el('div', 'muted', 'Пока никого не добавили.')); return; }
-  const live = channels.filter((c) => results[c.key]?.live).sort((a, b) => {
+  const dis = S.dismissed || {};
+  const hid = (c) => { const r = results[c.key]; return !!(r && r.live && dis[c.key] != null && dis[c.key] === (r.videoId || '')); };
+  const hiddenN = channels.filter(hid).length;
+  const live = channels.filter((c) => results[c.key]?.live && !hid(c)).sort((a, b) => {
     const d = viewersNum(results[b.key].viewers) - viewersNum(results[a.key].viewers);
     return d || ((results[a.key].startedAt || Infinity) - (results[b.key].startedAt || Infinity));
   });
@@ -154,7 +207,12 @@ function render() {
   island.appendChild(head);
   if (live.length) { const ul = el('ul'); live.forEach((ch) => ul.appendChild(item(ch))); island.appendChild(ul); }
   box.appendChild(island);
-
+  if (hiddenN) {
+    const h = el('a', 'hiddenlink', `Скрыто эфиров: ${hiddenN} · показать снова`);
+    h.href = '#';
+    h.onclick = async (e) => { e.preventDefault(); S = await api('POST', 'api/dismiss', {}); render(); };
+    box.appendChild(h);
+  }
   if (filter === 'all' && rest.length) {
     box.appendChild(el('div', 'rest-title', `Остальные каналы · ${rest.length}`));
     const ul = el('ul'); rest.forEach((ch) => ul.appendChild(item(ch))); box.appendChild(ul);
@@ -208,15 +266,101 @@ function item(ch) {
     body.appendChild(meta);
     li.appendChild(body);
 
-    const del = el('button', 'del', '✕'); del.title = 'Удалить';
+    if (r.live) {
+      // ✕ на плашке эфира: скрыть до конца этой трансляции; канал остаётся в списке
+      const x = el('button', 'del', '✕'); x.title = 'Скрыть до конца эфира (канал останется в списке)';
+      x.onclick = async () => { S = await api('POST', 'api/dismiss', { key: ch.key, videoId: r.videoId || '' }); render(); };
+      li.appendChild(x);
+    }
+    return li;
+}
+
+function hhmm(t) { return new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
+function renderCtl() {
+  const box = $('#ctl'); box.innerHTML = '';
+  const st = el('span', 'state');
+  const mk = (t, fn, cls) => { const b = el('button', cls || null, t); b.onclick = fn; box.appendChild(b); return b; };
+  if (S.stopped) {
+    st.textContent = '⏹ Проверки остановлены';
+    mk('▶ Включить проверки', async () => { S = await api('POST', 'api/stop', { stopped: false }); render(); }, 'primary');
+  } else if (S.pausedUntil > S.now) {
+    st.textContent = `⏸ Пауза до ${hhmm(S.pausedUntil)}`;
+    mk('▶ Продолжить', async () => { S = await api('POST', 'api/pause', { minutes: 0 }); render(); }, 'primary');
+    mk('⏹ Стоп', stopNow);
+  } else {
+    st.textContent = 'Проверки работают' + (S.quietNow ? ` · 🌙 тишина до ${S.quiet.to}` : '');
+    const sel = el('select'); sel.title = 'Пауза проверок';
+    for (const [v, t] of [['', '⏸ Пауза…'], [30, '30 минут'], [60, '1 час'], [180, '3 часа'], [480, '8 часов'], [1440, 'сутки']]) {
+      const o = el('option', null, t); o.value = v; sel.appendChild(o);
+    }
+    sel.onchange = async () => { if (!sel.value) return; S = await api('POST', 'api/pause', { minutes: Number(sel.value) }); render(); };
+    box.appendChild(sel);
+    mk('⏹ Стоп', stopNow);
+  }
+  box.prepend(st);
+}
+async function stopNow() {
+  if (!confirm('Остановить проверки? Каналы не будут проверяться и уведомления не придут, пока вы не включите проверки снова (здесь или командой /resume). «Проверить сейчас» работает и при остановке.')) return;
+  S = await api('POST', 'api/stop', { stopped: true }); render();
+}
+function renderAbout() {
+  const u = S.update || {};
+  $('#about').innerHTML = '';
+  $('#about').append(`LiveRadar NAS ${S.version}`);
+  if (u.newer) { const a = el('a', 'upd', ` · доступна версия ${u.latest}`); a.href = 'https://github.com/anridro/liveradar/tree/main/nas'; a.target = '_blank'; $('#about').append(a); }
+  $('#about').append(` · журнал ошибок: ${S.logCount || 0}`);
+}
+function renderManage() {
+  const ul = $('#manage'); ul.innerHTML = '';
+  if (!S.channels.length) { ul.appendChild(el('li', 'muted', 'Список пуст.')); return; }
+  for (const ch of S.channels) {
+    const r = S.results[ch.key] || {};
+    const name = r.handle || r.channelTitle || ch.label;
+    const li = el('li');
+    const b = el('div', 'body'); b.appendChild(el('div', 'nick', name)); b.appendChild(el('div', 'muted', ch.url));
+    li.appendChild(b);
+    const del = el('button', 'del', '✕'); del.title = 'Удалить канал';
     del.onclick = async () => {
-      if (!confirm(`Удалить ${na.textContent}?`)) return;
+      if (!confirm(`Удалить канал «${name}»?\n${ch.url}\n\nLiveRadar перестанет за ним следить.`)) return;
       await api('DELETE', 'api/channels/' + encodeURIComponent(ch.key));
       refresh();
     };
     li.appendChild(del);
-    return li;
+    ul.appendChild(li);
+  }
 }
+let lastReport = '', quietTouched = false;
+['#quietOn', '#quietFrom', '#quietTo'].forEach((id) => $(id).addEventListener('input', () => { quietTouched = true; }));
+$('#saveQuiet').onclick = async () => {
+  S = await api('POST', 'api/quiet', { on: $('#quietOn').checked, from: $('#quietFrom').value, to: $('#quietTo').value });
+  quietTouched = false; render();
+};
+$('#checkUpdate').onclick = () => busy($('#checkUpdate'), async () => {
+  $('#updStatus').textContent = 'Проверяю…';
+  const r = await api('POST', 'api/update-check');
+  $('#updStatus').textContent = !r.ok ? 'Не удалось проверить: ' + r.error
+    : r.update.newer ? `Доступна версия ${r.update.latest}. Как обновить: замените файлы в папке app на новые из github.com/anridro/liveradar/tree/main/nas/app и перезапустите контейнер.`
+    : `Установлена последняя версия ${S.version}.`;
+  refresh();
+});
+$('#runDiag').onclick = () => busy($('#runDiag'), async () => {
+  $('#diagBox').hidden = false; $('#report').textContent = 'Провожу самодиагностику…';
+  const r = await api('GET', 'api/diag');
+  lastReport = r.ok ? r.report : 'Ошибка: ' + r.error;
+  $('#report').textContent = lastReport;
+});
+$('#copyReport').onclick = async () => {
+  try { await navigator.clipboard.writeText(lastReport); $('#updStatus').textContent = 'Отчёт скопирован.'; }
+  catch { $('#updStatus').textContent = 'Не удалось скопировать: выделите текст отчёта вручную.'; }
+};
+$('#sendReport').onclick = async () => {
+  if (!lastReport) return;
+  try { await navigator.clipboard.writeText(lastReport); } catch {}
+  let rep = lastReport; if (rep.length > 5500) rep = rep.slice(0, 5500) + '\n… (полный текст скопирован в буфер обмена — вставьте его ниже)';
+  const app = 'NAS ' + S.version;
+  window.open(`https://github.com/anridro/liveradar/issues/new?template=bug.yml&title=${encodeURIComponent('Ошибка в ' + app)}&app=${encodeURIComponent(app)}&log=${encodeURIComponent(rep)}`, '_blank');
+};
+$('#clearDiag').onclick = async () => { await api('POST', 'api/diag/clear'); $('#updStatus').textContent = 'Журнал ошибок очищен.'; $('#runDiag').click(); };
 
 async function refresh() {
   S = await api('GET', 'api/state');
