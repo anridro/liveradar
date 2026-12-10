@@ -43,6 +43,7 @@
     .color b { display: block; font-size: 13px; }
     .color small { color: var(--muted); font-size: 11px; }
     .color input[type=range] { flex: 1; accent-color: var(--btn); }
+    .color select { flex: 1; padding: 6px; background: var(--input); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
   </style>
 </head>
 <body>
@@ -76,6 +77,7 @@
   <div class="muted" id="ioStatus"></div>
 
   <h2>Отслеживаемые каналы <span id="count"></span></h2>
+  <div id="dups" class="perm" hidden style="background: color-mix(in srgb, #f0c040 18%, var(--bg)); border: 1.5px solid #f0c040; border-radius: 14px; padding: 12px 14px; margin: 12px 0;"></div>
   <div id="list"></div>
 
   <h2>Интервал проверки</h2>
@@ -107,6 +109,14 @@
     <label class="color"><input type="color" id="c-button"><span><b>Кнопки</b><small>основной цвет кнопок</small></span></label>
     <label class="color"><span><b>Скругление кнопок</b><small id="radiusVal"></small></span><input type="range" id="c-radius" min="0" max="24" step="1"></label>
     <label class="color"><span><b>Скругление панели</b><small id="panelRadiusVal"></small></span><input type="range" id="c-panelRadius" min="0" max="28" step="1"></label>
+    <label class="color"><span><b>Шрифт</b><small>начертание текста</small></span><select id="c-font"></select></label>
+    <label class="color"><input type="color" id="c-text"><span><b>Цвет текста</b><small id="textVal">подбирается сам</small></span></label>
+    <label class="color"><span><b>Эффект</b><small>стекло, Аэро, iOS</small></span><select id="c-effect"></select></label>
+    <label class="color"><span><b>Прозрачность</b><small id="opacityVal"></small></span><input type="range" id="c-opacity" min="0" max="70" step="1"></label>
+    <label class="color"><span><b>Размытие фона</b><small id="blurVal"></small></span><input type="range" id="c-blur" min="0" max="30" step="1"></label>
+    <label class="color"><span><b>Эффект</b><small>стекло, Аэро, iOS</small></span><select id="c-effect" style="margin-left:auto"></select></label>
+    <label class="color"><span><b>Прозрачность</b><small id="opacityVal"></small></span><input type="range" id="c-opacity" min="0" max="70" step="5"></label>
+    <label class="color"><span><b>Размытие фона</b><small id="blurVal"></small></span><input type="range" id="c-blur" min="0" max="30" step="1"></label>
   </div>
   <div class="row">
     <button id="themeReset">Сбросить оформление</button>

@@ -150,12 +150,35 @@ async function addMany(rawItems) {
     }
   }
 
+  // Проверка на повторы: тот же канал YouTube мог быть добавлен другой ссылкой (@ник / /channel/UC…).
+  // Для новых каналов YouTube узнаём channelId со страницы канала и сравниваем с уже известными.
+  const dec = (k) => { try { return decodeURIComponent(k).toLowerCase(); } catch { return k.toLowerCase(); } };
+  const { lastResults: known } = await getState();
+  const knownIds = new Map();
+  for (const [k, r] of Object.entries(known)) {
+    if (r && r.channelId) knownIds.set(r.channelId, k);
+    if (r && r.handle) knownIds.set('@' + String(r.handle).replace(/^@/, '').toLowerCase(), k);
+  }
+  for (const it of entries) {
+    if ((it.entry.platform || 'youtube') !== 'youtube') continue;
+    try {
+      const p = parseChannelPage(await fetchText(it.entry.url));
+      it.channelId = p.channelId || null;
+      it.handle = p.handle ? p.handle.toLowerCase() : null;
+    } catch { /* не удалось открыть канал — сравниваем только по ссылке */ }
+  }
+
   await withLock(async () => {
     const { channels } = await getState();
-    const keys = new Set(channels.map((c) => c.key.toLowerCase()));
-    for (const { raw, entry } of entries) {
-      const k = entry.key.toLowerCase();
-      if (keys.has(k)) { result.duplicates.push(raw); continue; }
+    const keys = new Set(channels.map((c) => dec(c.key)));
+    const ids = new Set();
+    for (const { raw, entry, channelId, handle } of entries) {
+      const k = dec(entry.key);
+      if (keys.has(k) || (channelId && (knownIds.has(channelId) || ids.has(channelId))) || (handle && knownIds.has(handle))) {
+        result.duplicates.push(raw); continue;
+      }
+      if (channelId) { ids.add(channelId); knownIds.set(channelId, entry.key); }
+      if (handle) knownIds.set(handle, entry.key);
       keys.add(k);
       channels.push({ key: entry.key, label: entry.label, url: entry.url, platform: entry.platform || 'youtube' });
       result.added.push(entry.label);
@@ -269,7 +292,10 @@ function parseChannelPage(html) {
   if (!data) throw new Error('нет ytInitialData');
 
   const { avatar, handle, title: channelTitle } = extractChannelHeader(data);
-  const base = { live: false, avatar, handle, channelTitle };
+  // channelId (UC…) — чтобы находить один и тот же канал, добавленный разными ссылками (@ник и /channel/UC…)
+  const channelId = data?.metadata?.channelMetadataRenderer?.externalId
+    || (html.match(/"externalId":"(UC[\w-]{22})"/) || [])[1] || null;
+  const base = { live: false, avatar, handle, channelTitle, channelId };
 
   // Новый формат: ищем среди ВСЕХ карточек ту, что в эфире
   // (первой может стоять запланированная трансляция).
@@ -492,7 +518,7 @@ const handlers = {
   async addChannel(msg) {
     const r = await addMany([msg.raw]);
     if (r.added.length) return { ok: true, entry: { label: r.added[0] } };
-    if (r.duplicates.length) return { ok: false, error: 'Уже добавлен' };
+    if (r.duplicates.length) return { ok: false, error: 'Этот канал уже в списке (возможно, под другой ссылкой)' };
     return { ok: false, error: r.invalid[0]?.error || 'Не распознан канал' };
   },
 
@@ -571,6 +597,21 @@ const handlers = {
     const q = { on: !!msg.on, from: ok(msg.from) ? msg.from : '23:00', to: ok(msg.to) ? msg.to : '08:00' };
     await chrome.storage.local.set({ quiet: q });
     return getState();
+  },
+
+  // Убрать повторы одного канала: оставить первую запись, остальные удалить.
+  async removeDuplicates(msg) {
+    let removed = 0;
+    await withLock(async () => {
+      const { channels, lastResults } = await getState();
+      const drop = new Set(msg.keys || []);
+      const next = channels.filter((c) => !drop.has(c.key));
+      removed = channels.length - next.length;
+      for (const k of drop) delete lastResults[k];
+      await chrome.storage.local.set({ channels: next, lastResults });
+      await updateBadge(next, lastResults);
+    });
+    return { ok: true, removed };
   },
 
   async undismiss() {

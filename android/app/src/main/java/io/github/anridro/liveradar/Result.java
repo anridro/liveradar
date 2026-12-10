@@ -20,6 +20,7 @@ public class Result {
     public String error;
     public long checkedAt;
     public String notifiedVideoId;
+    public String channelId;     // YouTube: UC… — чтобы находить один канал под разными ссылками
     /** Не сохраняется: ошибка была сетевой (похоже на блокировку). */
     public transient boolean netError;
 
@@ -47,6 +48,7 @@ public class Result {
             o.put("error", error);
             o.put("checkedAt", checkedAt);
             o.put("notifiedVideoId", notifiedVideoId);
+            o.put("channelId", channelId);
         } catch (JSONException ignored) { }
         return o;
     }
@@ -72,6 +74,7 @@ public class Result {
         r.error = str(o, "error");
         r.checkedAt = o.optLong("checkedAt", 0);
         r.notifiedVideoId = str(o, "notifiedVideoId");
+        r.channelId = str(o, "channelId");
         return r;
     }
 }

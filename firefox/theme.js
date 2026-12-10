@@ -10,6 +10,19 @@
     button: '#e0182d',  // кнопки
     radius: 12,         // скругление кнопок, px
     panelRadius: 16,    // скругление панели, px
+    font: '',           // шрифт: '' — системный, 'mono' — моноширинный, 'serif' — с засечками, 'ubuntu' — как в Ubuntu
+    text: '',           // цвет текста ('' — подобрать по фону)
+    effect: '',         // эффект: '' — нет, 'glass' — стекло, 'aero' — Аэро (как Windows 7), 'ios' — как в iOS
+    opacity: 0,         // прозрачность панелей, % (0–70)
+    blur: 0,            // размытие за панелями, px (0–30)
+  };
+  const EFFECTS = { '': 'Нет', glass: 'Стекло', aero: 'Аэро', ios: 'iOS' };
+  const FONTS = {
+    mono: 'ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace',
+    serif: 'Georgia, "Times New Roman", "PT Serif", "DejaVu Serif", serif',
+    ubuntu: 'Ubuntu, "Ubuntu Sans", Cantarell, "Noto Sans", "DejaVu Sans", system-ui, sans-serif',
+    apple: '-apple-system, "SF Pro Text", "SF Pro Display", "Helvetica Neue", system-ui, sans-serif',
+    segoe: '"Segoe UI", "Segoe UI Variable", Tahoma, system-ui, sans-serif',
   };
 
   const THEME_PRESETS = {
@@ -20,6 +33,12 @@
     'Океан':     { panel: '#f2f8fc', accent: '#0a84c6', island: '#e1f1fb', button: '#0a84c6', radius: 18, panelRadius: 20 },
     'Закат':     { panel: '#fffaf3', accent: '#ff6a1a', island: '#fff0e2', button: '#e8457c', radius: 18, panelRadius: 20 },
     'Графит':    { panel: '#24272e', accent: '#ffb020', island: '#33302a', button: '#4c8dff', radius: 8, panelRadius: 10 },
+    'Терминал':  { panel: '#0b0f0b', accent: '#33ff66', island: '#0f1d12', button: '#33ff66', radius: 0, panelRadius: 0, font: 'mono', text: '#b6ffc6' },
+    'Linux':     { panel: '#2c001e', accent: '#e95420', island: '#3e0b2c', button: '#e95420', radius: 6, panelRadius: 8, font: 'ubuntu', text: '#f4eef1' },
+    'Стекло':    { panel: '#1b2233', accent: '#7c5cff', island: '#2a2f4a', button: '#22c3ee', radius: 14, panelRadius: 20, effect: 'glass', opacity: 45, blur: 18, text: '#f2f4ff' },
+    'Аэро':      { panel: '#dcebf7', accent: '#2a7fd4', island: '#e9f3fb', button: '#3c8fde', radius: 6, panelRadius: 8, font: 'segoe', effect: 'aero', opacity: 35, blur: 12 },
+    'iOS':       { panel: '#f2f2f7', accent: '#ff3b30', island: '#ffffff', button: '#007aff', radius: 12, panelRadius: 22, font: 'apple', effect: 'ios', opacity: 25, blur: 24 },
+    'Старая бумага': { panel: '#f3e8cf', accent: '#8b4a1c', island: '#e8d7b0', button: '#7a4a1e', radius: 4, panelRadius: 6, font: 'serif', text: '#3b2a18' },
   };
 
   const KEY = 'theme';
@@ -55,6 +74,13 @@
       if (Number.isFinite(rad)) r.radius = Math.min(24, Math.max(0, Math.round(rad)));
       const pr = Number(t.panelRadius);
       if (Number.isFinite(pr)) r.panelRadius = Math.min(28, Math.max(0, Math.round(pr)));
+      if (FONTS[t.font]) r.font = t.font;
+      if (t.effect in EFFECTS) r.effect = t.effect;
+      const op = Number(t.opacity);
+      if (Number.isFinite(op)) r.opacity = Math.min(70, Math.max(0, Math.round(op)));
+      const bl = Number(t.blur);
+      if (Number.isFinite(bl)) r.blur = Math.min(30, Math.max(0, Math.round(bl)));
+      if (hexToRgb(t.text)) r.text = t.text.toLowerCase();
     }
     return r;
   }
@@ -62,7 +88,7 @@
   function applyTheme(t) {
     t = normalize(t);
     const dark = isDark(t.panel);
-    const fg = dark ? '#e9eaee' : '#1d1f24';
+    const fg = t.text || (dark ? '#e9eaee' : '#1d1f24');
     const islandDark = isDark(t.island);
     const islandFg = islandDark ? '#eceef2' : '#1d1f24';
     const v = {
@@ -90,10 +116,15 @@
       '--panel-radius': t.panelRadius + 'px',
       '--frame': dark ? mix(t.panel, '#000000', 0.45) : mix(t.panel, t.accent, 0.16),
       '--err': dark ? '#ff8080' : '#b00020',
+      '--font': FONTS[t.font] || 'system-ui, -apple-system, "Segoe UI", sans-serif',
+      '--fx-opacity': (t.effect ? t.opacity : 0) + '%',
+      '--fx-blur': (t.effect ? t.blur : 0) + 'px',
     };
     const root = document.documentElement;
     for (const [k, val] of Object.entries(v)) root.style.setProperty(k, val);
     root.style.colorScheme = dark ? 'dark' : 'light';
+    root.dataset.font = t.font || '';
+    root.dataset.effect = t.effect || '';
     return t;
   }
 
@@ -128,5 +159,6 @@
     });
   } catch {}
 
-  Object.assign(globalThis, { DEFAULT_THEME, THEME_PRESETS, applyTheme, loadTheme, saveTheme, normalizeTheme: normalize });
+  const FONT_NAMES = { '': 'Системный', mono: 'Моноширинный (терминал)', serif: 'С засечками (книга)', ubuntu: 'Ubuntu (Linux)', apple: 'Как в iOS', segoe: 'Как в Windows' };
+  Object.assign(globalThis, { THEME_FONTS: FONT_NAMES, THEME_EFFECTS: EFFECTS, DEFAULT_THEME, THEME_PRESETS, applyTheme, loadTheme, saveTheme, normalizeTheme: normalize });
 })();

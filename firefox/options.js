@@ -10,8 +10,10 @@ async function refresh() {
   if (!intervalTouched) $('#interval').value = pollMinutes;
   $('#count').textContent = channels.length ? `(${channels.length})` : '';
 
+  renderDups(channels, lastResults);
   renderList($('#list'), channels, lastResults, {
     emptyText: 'Пока никого не добавили.',
+    showDuplicates: true,
     onDelete: async (ch) => {
       const r = lastResults[ch.key] || {};
       const name = r.handle || r.channelTitle || ch.label;
@@ -235,3 +237,31 @@ $('#saveQuiet').onclick = async () => {
   quietTouched = false;
   refresh();
 };
+
+// ---------- повторы каналов ----------
+function renderDups(channels, results) {
+  const box = $('#dups');
+  const groups = duplicateGroups(channels, results);
+  box.hidden = !groups.length;
+  if (!groups.length) return;
+  box.innerHTML = '';
+  const extra = groups.reduce((n, g) => n + g.length - 1, 0);
+  box.appendChild(el('b', null, `Найдены повторы: ${groups.length} канал(ов) добавлены несколько раз (лишних записей: ${extra}).`));
+  const ul = el('ul');
+  for (const g of groups) {
+    const r = results[g[0].key] || {};
+    const li = el('li', null, `${r.handle || r.channelTitle || g[0].label}: ` + g.map((c) => c.url.replace(/^https:\/\/(www\.)?/, '').replace(/\/streams$/, '')).join('  ·  '));
+    li.style.display = 'block';
+    ul.appendChild(li);
+  }
+  box.appendChild(ul);
+  const b = el('button', 'primary', 'Убрать повторы');
+  b.onclick = async () => {
+    if (!confirm(`Удалить лишние записи (${extra})? В каждой группе останется первая ссылка, канал продолжит отслеживаться.`)) return;
+    const keys = groups.flatMap((g) => g.slice(1).map((c) => c.key));
+    const res = await send({ type: 'removeDuplicates', keys });
+    $('#ioStatus').textContent = `Удалено повторов: ${res?.removed ?? 0}`;
+    refresh();
+  };
+  box.appendChild(b);
+}

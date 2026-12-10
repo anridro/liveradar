@@ -183,6 +183,8 @@ public final class YouTube {
         if (start < 0) throw new IOException("страница канала не распознана");
         Result r = new Result();
         r.platform = "youtube";
+        java.util.regex.Matcher cm = java.util.regex.Pattern.compile("\"externalId\":\"(UC[\\w-]{22})\"").matcher(html);
+        if (cm.find()) r.channelId = cm.group(1);
 
         List<JSONObject> headers = pieces(html, start, "pageHeaderViewModel", 1);
         if (!headers.isEmpty()) {

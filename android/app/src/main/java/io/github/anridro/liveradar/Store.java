@@ -124,12 +124,20 @@ public final class Store {
         prefs(c).edit().putBoolean("menu_" + key, on).apply();
     }
 
+    /** Свои настройки поверх темы: шрифт, эффект, прозрачность карточек (-1 — как в теме). */
+    public static int fontFace(Context c) { return prefs(c).getInt("fontFace", -1); }
+    public static int effect(Context c) { return prefs(c).getInt("effect", -1); }
+    public static int opacity(Context c) { return prefs(c).getInt("opacity", -1); }
+    public static void setLook(Context c, String key, int v) { prefs(c).edit().putInt(key, v).apply(); }
+    public static void resetLook(Context c) { prefs(c).edit().remove("fontFace").remove("effect").remove("opacity").apply(); }
+
     public static int theme(Context c) {
         return prefs(c).getInt("theme", 0);
     }
 
     public static void setTheme(Context c, int idx) {
-        prefs(c).edit().putInt("theme", idx).remove("themeColors").apply();
+        // готовая тема задаёт свой шрифт и эффект: сбрасываем ручные настройки
+        prefs(c).edit().putInt("theme", idx).remove("themeColors").remove("fontFace").remove("effect").remove("opacity").apply();
     }
 
     public static boolean notifyEnd(Context c) {
@@ -148,7 +156,7 @@ public final class Store {
 
         public String summary() {
             StringBuilder sb = new StringBuilder("Добавлено: " + added.size());
-            if (duplicates > 0) sb.append("\nУже были в списке: ").append(duplicates);
+            if (duplicates > 0) sb.append("\nУже были в списке (в том числе под другой ссылкой): ").append(duplicates);
             if (!invalid.isEmpty()) {
                 sb.append("\nНе распознано: ").append(invalid.size());
                 for (int i = 0; i < Math.min(8, invalid.size()); i++) sb.append("\n  • ").append(invalid.get(i));
@@ -195,6 +203,19 @@ public final class Store {
         synchronized (LOCK) {
             List<Channel> list = replace ? new ArrayList<>() : channels(c);
             Map<String, Result> res = replace ? new HashMap<>() : results(c);
+            // тот же канал под другой ссылкой: сравниваем channelId/ник проверенного канала с уже известными
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            for (Channel x : list) ids.addAll(tokens(x, res.get(x.key)));
+            List<Channel> uniq = new ArrayList<>();
+            for (Channel ch : ok) {
+                List<String> tk = tokens(ch, probed.get(ch.key));
+                boolean dup = false;
+                for (String t : tk) if (ids.contains(t)) { dup = true; break; }
+                if (dup) { rep.duplicates++; continue; }
+                ids.addAll(tk);
+                uniq.add(ch);
+            }
+            ok = uniq;
             if (replace) {
                 Map<String, Result> old = results(c);
                 for (Channel ch : ok) if (old.containsKey(ch.key)) res.put(ch.key, old.get(ch.key));
@@ -286,6 +307,88 @@ public final class Store {
             Map<String, Result> res = results(c);
             res.remove(key);
             saveResults(c, res);
+        }
+    }
+
+    // ---------- повторы: один канал, добавленный разными ссылками (@ник и /channel/UC…) ----------
+    /** Признаки канала: channelId (UC…), @ник без учёта регистра, идущий эфир. Записи с общим признаком — один канал. */
+    static List<String> tokens(Channel ch, Result r) {
+        List<String> t = new ArrayList<>();
+        if (!"youtube".equals(ch.platform)) { t.add(ch.key.toLowerCase(java.util.Locale.ROOT)); return t; }
+        if (r != null && r.channelId != null) t.add("yt:" + r.channelId);
+        if (ch.key.startsWith("channel/UC")) t.add("yt:" + ch.key.substring(8));
+        if (r != null && r.handle != null) t.add("yth:" + r.handle.replaceFirst("^@", "").toLowerCase(java.util.Locale.ROOT));
+        if (ch.key.startsWith("@")) {
+            String k = ch.key;
+            try { k = java.net.URLDecoder.decode(k, "UTF-8"); } catch (Exception ignored) { }
+            t.add("yth:" + k.replaceFirst("^@", "").toLowerCase(java.util.Locale.ROOT));
+        }
+        if (r != null && r.live && r.videoId != null) t.add("v:" + r.videoId);
+        if (t.isEmpty()) t.add(ch.key.toLowerCase(java.util.Locale.ROOT));
+        return t;
+    }
+
+    /** Первый признак — для сравнения нового канала с уже добавленными. */
+    static String identity(Channel ch, Result r) {
+        return tokens(ch, r).get(0);
+    }
+
+    /** Группы повторов: в каждой первая запись — основная, остальные лишние. */
+    public static List<List<Channel>> duplicateGroups(List<Channel> channels, Map<String, Result> res) {
+        int n = channels.size();
+        int[] parent = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
+        Map<String, Integer> seen = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            for (String t : tokens(channels.get(i), res.get(channels.get(i).key))) {
+                Integer j = seen.get(t);
+                if (j == null) { seen.put(t, i); continue; }
+                int a = find(parent, i), b = find(parent, j);
+                if (a != b) parent[Math.max(a, b)] = Math.min(a, b);
+            }
+        }
+        Map<Integer, List<Channel>> by = new java.util.TreeMap<>();
+        for (int i = 0; i < n; i++) {
+            int root = find(parent, i);
+            if (!by.containsKey(root)) by.put(root, new ArrayList<>());
+            by.get(root).add(channels.get(i));
+        }
+        List<List<Channel>> out = new ArrayList<>();
+        for (List<Channel> g : by.values()) if (g.size() > 1) out.add(g);
+        return out;
+    }
+
+    static int find(int[] p, int i) {
+        while (p[i] != i) { p[i] = p[p[i]]; i = p[i]; }
+        return i;
+    }
+
+    public static java.util.Set<String> duplicateExtras(List<Channel> channels, Map<String, Result> res) {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        for (List<Channel> g : duplicateGroups(channels, res)) for (int i = 1; i < g.size(); i++) s.add(g.get(i).key);
+        return s;
+    }
+
+    /** Каналы без повторов (для показа). */
+    public static List<Channel> withoutDuplicates(List<Channel> channels, Map<String, Result> res) {
+        java.util.Set<String> ex = duplicateExtras(channels, res);
+        if (ex.isEmpty()) return channels;
+        List<Channel> out = new ArrayList<>();
+        for (Channel ch : channels) if (!ex.contains(ch.key)) out.add(ch);
+        return out;
+    }
+
+    public static int removeKeys(Context c, java.util.Set<String> keys) {
+        synchronized (LOCK) {
+            List<Channel> list = channels(c);
+            int before = list.size();
+            Iterator<Channel> it = list.iterator();
+            while (it.hasNext()) if (keys.contains(it.next().key)) it.remove();
+            saveChannels(c, list);
+            Map<String, Result> res = results(c);
+            for (String k : keys) res.remove(k);
+            saveResults(c, res);
+            return before - list.size();
         }
     }
 
@@ -397,7 +500,7 @@ public final class Store {
     /** Эфиры для показа: без скрытых крестиком. */
     public static List<Channel> liveVisible(Context c, List<Channel> channels, Map<String, Result> res) {
         List<Channel> out = new ArrayList<>();
-        for (Channel ch : liveSorted(channels, res)) if (!dismissed(c, ch.key, res.get(ch.key))) out.add(ch);
+        for (Channel ch : liveSorted(withoutDuplicates(channels, res), res)) if (!dismissed(c, ch.key, res.get(ch.key))) out.add(ch);
         return out;
     }
 

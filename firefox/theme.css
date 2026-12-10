@@ -7,7 +7,13 @@
   --radius: 12px; --panel-radius: 16px; --frame: #f3dfe1; --err: #b00020;
 }
 html { background: var(--frame); overflow: auto; }
-body { background: var(--bg); color: var(--fg); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; transition: background .2s, color .2s; }
+body { background: var(--bg); color: var(--fg); font: 14px var(--font, system-ui, -apple-system, "Segoe UI", sans-serif); transition: background .2s, color .2s; }
+/* «Терминал»: курсор и свечение, как в консоли */
+:root[data-font="mono"] h1::after { content: '_'; margin-left: 2px; animation: lr-blink 1.1s steps(1) infinite; }
+:root[data-font="mono"] .island-head, :root[data-font="mono"] .viewers { text-shadow: 0 0 6px color-mix(in srgb, var(--accent) 60%, transparent); }
+@keyframes lr-blink { 50% { opacity: 0; } }
+/* «Старая бумага»: лёгкая фактура и рамки как у тетради */
+:root[data-font="serif"] body { background-image: repeating-linear-gradient(0deg, transparent 0 27px, rgba(120,80,30,.06) 27px 28px); }
 a { color: var(--link); }
 
 /* Кнопки — скруглённые */
@@ -88,3 +94,40 @@ a.hiddenlink { display: block; margin: -4px 2px 10px; font-size: 12px; color: va
 pre.report { white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; font: 12px ui-monospace, monospace;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
 input[type=time] { padding: 8px; background: var(--input); color: var(--fg); border: 1.5px solid var(--line); border-radius: 10px; font: inherit; }
+
+/* ---------- Эффекты: стекло, Аэро, iOS (прозрачность и размытие задаются в «Оформлении») ---------- */
+:root[data-effect]:not([data-effect=""]) body {
+  background: color-mix(in srgb, var(--bg) calc(100% - var(--fx-opacity)), transparent);
+  -webkit-backdrop-filter: blur(var(--fx-blur)) saturate(1.5); backdrop-filter: blur(var(--fx-blur)) saturate(1.5);
+  border: 1px solid rgba(255,255,255,.35);
+}
+:root[data-effect]:not([data-effect=""]) .island,
+:root[data-effect]:not([data-effect=""]) ul.rest,
+:root[data-effect]:not([data-effect=""]) .color {
+  background: color-mix(in srgb, var(--island) calc(100% - var(--fx-opacity)), transparent);
+  -webkit-backdrop-filter: blur(var(--fx-blur)); backdrop-filter: blur(var(--fx-blur));
+}
+:root[data-effect]:not([data-effect=""]) button:not(.del):not(.primary) { background: color-mix(in srgb, var(--btn-ghost) calc(100% - var(--fx-opacity)), transparent); }
+/* Стекло: яркая подложка, светлые края, мягкая тень */
+:root[data-effect="glass"] { background: radial-gradient(circle at 15% 10%, color-mix(in srgb, var(--accent) 75%, transparent), transparent 55%),
+  radial-gradient(circle at 90% 85%, color-mix(in srgb, var(--btn) 75%, transparent), transparent 50%), linear-gradient(135deg, #10131f, #2b1d48) !important; min-height: 100%; }
+:root[data-effect="glass"] .island { border: 1px solid rgba(255,255,255,.28); box-shadow: 0 8px 30px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.25); }
+:root[data-effect="glass"] button { border-color: rgba(255,255,255,.3); }
+/* Аэро (Windows 7): небо, глянцевые кнопки и шапки */
+:root[data-effect="aero"] { background: linear-gradient(180deg, #4d9fe8 0%, #a9d4f5 45%, #e9f5fd 100%) !important; min-height: 100%; }
+:root[data-effect="aero"] .top, :root[data-effect="aero"] h1, :root[data-effect="aero"] .island-head, :root[data-effect="aero"] button.primary {
+  background-image: linear-gradient(180deg, rgba(255,255,255,.6) 0%, rgba(255,255,255,.18) 49%, rgba(255,255,255,0) 50%), linear-gradient(135deg, var(--btn), var(--accent)) !important;
+  text-shadow: 0 0 8px rgba(255,255,255,.55), 0 1px 1px rgba(0,0,0,.25);
+}
+:root[data-effect="aero"] button { background-image: linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,.35) 50%, rgba(255,255,255,.1) 51%, rgba(255,255,255,.4)); border-color: rgba(60,110,170,.55); }
+:root[data-effect="aero"] .island { border-color: rgba(70,130,200,.7); box-shadow: 0 0 0 1px rgba(255,255,255,.6) inset, 0 6px 18px rgba(30,80,140,.3); }
+/* iOS: светлая размытая подложка, плоские кнопки, крупные скругления */
+:root[data-effect="ios"] { background: linear-gradient(160deg, #e9e9f2, #cfd8ea) !important; min-height: 100%; }
+:root[data-effect="ios"] .top, :root[data-effect="ios"] h1 { background: color-mix(in srgb, var(--bg) 70%, transparent) !important; color: var(--fg) !important;
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-bottom: 1px solid rgba(0,0,0,.08); }
+:root[data-effect="ios"] .top img, :root[data-effect="ios"] h1 img { filter: none; }
+:root[data-effect="ios"] button.ctl { background: rgba(0,0,0,.06); color: var(--btn); }
+:root[data-effect="ios"] button { box-shadow: none !important; border-width: 0; background: rgba(120,120,128,.14); color: var(--btn); font-weight: 600; }
+:root[data-effect="ios"] button.primary { background: var(--btn) !important; color: #fff; }
+:root[data-effect="ios"] .island { border: none; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+:root[data-effect="ios"] .island-head { background: var(--accent) !important; }

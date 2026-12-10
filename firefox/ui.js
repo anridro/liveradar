@@ -155,6 +155,11 @@ function renderList(box, channels, lastResults, opts = {}) {
     box.appendChild(el('div', 'muted', opts.emptyText || 'Нет каналов.'));
     return;
   }
+  // повторы одного канала показываем один раз (убрать их можно в настройках)
+  if (!opts.showDuplicates) {
+    const extra = new Set(duplicateGroups(channels, lastResults).flatMap((g) => g.slice(1).map((c) => c.key)));
+    if (extra.size) channels = channels.filter((c) => !extra.has(c.key));
+  }
   const dis = opts.dismissed || {};
   const isHidden = (c) => { const r = lastResults[c.key]; return !!(r && r.live && dis[c.key] != null && dis[c.key] === (r.videoId || '')); };
   const live = channels.filter((c) => lastResults[c.key]?.live && !isHidden(c)).sort((a, b) => sortLive(a, b, lastResults));
@@ -193,6 +198,36 @@ function renderList(box, channels, lastResults, opts = {}) {
     box.appendChild(ul);
   }
   tickTimers();
+}
+
+// ---------- повторы: один и тот же канал, добавленный разными ссылками ----------
+// Тот же канал YouTube — одинаковый channelId или @ник (без учёта регистра); для Twitch и Kick повторов по ключу не бывает.
+function channelTokens(ch, r) {
+  if (platformOf(ch) !== 'youtube') return [ch.key.toLowerCase()];
+  const t = [];
+  if (r && r.channelId) t.push('yt:' + r.channelId);
+  const m = ch.key.match(/^channel\/(UC[\w-]{22})$/);
+  if (m) t.push('yt:' + m[1]);
+  if (r && r.handle) t.push('yth:' + String(r.handle).replace(/^@/, '').toLowerCase());
+  if (ch.key.startsWith('@')) { let k = ch.key; try { k = decodeURIComponent(k); } catch {} t.push('yth:' + k.replace(/^@/, '').toLowerCase()); }
+  if (r && r.live && r.videoId) t.push('v:' + r.videoId);   // запасной признак: один и тот же идущий эфир
+  return t.length ? t : [ch.key.toLowerCase()];
+}
+/** Группы повторов: записи с общим признаком (channelId, @ник, эфир) — один канал. [[основная, повтор, …], …] */
+function duplicateGroups(channels, results) {
+  const parent = channels.map((_, i) => i);
+  const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  const seen = new Map();
+  channels.forEach((ch, i) => {
+    for (const t of channelTokens(ch, results[ch.key])) {
+      if (!seen.has(t)) { seen.set(t, i); continue; }
+      const a = find(i), b = find(seen.get(t));
+      if (a !== b) parent[Math.max(a, b)] = Math.min(a, b);
+    }
+  });
+  const groups = new Map();
+  channels.forEach((ch, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(ch); });
+  return [...groups.values()].filter((g) => g.length > 1);
 }
 
 // ---------- пауза / стоп, версия, обновления, самодиагностика (popup и настройки) ----------

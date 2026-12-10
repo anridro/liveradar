@@ -13,7 +13,7 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 // Файлы программы, которые скачивает автообновление (новая версия может дополнить список).
 const UPDATE_FILES = ['server.js', 'platforms.js', 'index.html'];
 const UPDATE_SOURCE = (process.env.LIVERADAR_SOURCE || 'https://raw.githubusercontent.com/anridro/liveradar/main/nas/app').replace(/\/$/, '');
@@ -218,14 +218,55 @@ function splitInput(text) {
     .filter(Boolean);
 }
 
+// ---------- Повторы: один канал, добавленный разными ссылками ----------
+const decKey = (k) => { try { return decodeURIComponent(k).toLowerCase(); } catch { return String(k).toLowerCase(); } };
+function chTokens(ch, r) {
+  if (Platforms.platformOf(ch) !== 'youtube') return [ch.key.toLowerCase()];
+  const t = [];
+  if (r && r.channelId) t.push('yt:' + r.channelId);
+  const m = ch.key.match(/^channel\/(UC[\w-]{22})$/);
+  if (m) t.push('yt:' + m[1]);
+  if (r && r.handle) t.push('yth:' + String(r.handle).replace(/^@/, '').toLowerCase());
+  if (ch.key.startsWith('@')) t.push('yth:' + decKey(ch.key).replace(/^@/, ''));
+  if (r && r.live && r.videoId) t.push('v:' + r.videoId);
+  return t.length ? t : [ch.key.toLowerCase()];
+}
+/** Группы повторов (в каждой первая запись — основная). */
+function duplicateGroups() {
+  const parent = state.channels.map((_, i) => i);
+  const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  const seen = new Map();
+  state.channels.forEach((ch, i) => {
+    for (const t of chTokens(ch, state.results[ch.key])) {
+      if (!seen.has(t)) { seen.set(t, i); continue; }
+      const a = find(i), b = find(seen.get(t));
+      if (a !== b) parent[Math.max(a, b)] = Math.min(a, b);
+    }
+  });
+  const by = new Map();
+  state.channels.forEach((ch, i) => { const r = find(i); if (!by.has(r)) by.set(r, []); by.get(r).push(ch); });
+  return [...by.values()].filter((g) => g.length > 1);
+}
+const duplicateExtras = () => new Set(duplicateGroups().flatMap((g) => g.slice(1).map((c) => c.key)));
+
 async function addMany(rawItems) {
   const result = { added: [], duplicates: [], invalid: [] };
-  const keys = new Set(state.channels.map((c) => c.key.toLowerCase()));
+  const keys = new Set(state.channels.map((c) => decKey(c.key)));
+  const known = new Set(state.channels.flatMap((c) => chTokens(c, state.results[c.key])));
   for (const raw of rawItems) {
     let entry;
     try { entry = await toEntry(raw); } catch (e) { result.invalid.push({ raw, error: e.message }); continue; }
-    const k = entry.key.toLowerCase();
+    const k = decKey(entry.key);
     if (keys.has(k)) { result.duplicates.push(raw); continue; }
+    // тот же канал под другой ссылкой: узнаём channelId и @ник со страницы канала
+    if ((entry.platform || 'youtube') === 'youtube') {
+      try {
+        const pr = parseChannelPage(await fetchText(entry.url));
+        const tk = chTokens({ key: entry.key, platform: 'youtube' }, pr);
+        if (tk.some((t) => known.has(t))) { result.duplicates.push(raw); continue; }
+        tk.forEach((t) => known.add(t));
+      } catch { /* канал не открылся — сравниваем только по ссылке */ }
+    }
     keys.add(k);
     state.channels.push({ key: entry.key, label: entry.label, url: entry.url, platform: entry.platform || 'youtube' });
     result.added.push(entry.label);
@@ -321,7 +362,9 @@ function parseChannelPage(html) {
   const data = extractJsonVar(html, 'var ytInitialData =') || extractJsonVar(html, 'window["ytInitialData"] =');
   if (!data) throw new Error('нет ytInitialData (страница согласия или капча?)');
   const { avatar, handle, title: channelTitle } = extractChannelHeader(data);
-  const base = { live: false, avatar, handle, channelTitle };
+  // channelId (UC…) — чтобы находить один канал, добавленный разными ссылками (@ник и /channel/UC…)
+  const channelId = data?.metadata?.channelMetadataRenderer?.externalId || (html.match(/"externalId":"(UC[\w-]{22})"/) || [])[1] || null;
+  const base = { live: false, avatar, handle, channelTitle, channelId };
 
   for (const lockup of collectAll(data, 'lockupViewModel')) {
     if (!lockupBadges(lockup).some(isLiveBadge)) continue;
@@ -506,7 +549,8 @@ const isYtBlock = (e) => /HTTP (403|429)|ytInitialData/.test(e || '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function doCheckAll() {
-  const channels = state.channels.slice();
+  const extras = duplicateExtras();   // повторы одного канала не проверяем: лишние запросы и двойные уведомления
+  const channels = state.channels.filter((c) => !extras.has(c.key));
   const yt = channels.filter((c) => Platforms.platformOf(c) === 'youtube');
   const other = channels.filter((c) => Platforms.platformOf(c) !== 'youtube');
   let ytBlocks = 0, ytSkipped = 0;
@@ -871,7 +915,8 @@ function viewersNum(v) {
 function listText(onlyLive) {
   const now = Date.now();
   if (!state.channels.length) return 'Список каналов пуст. Добавьте: /add @nick';
-  const all = state.channels.map((ch, idx) => ({ ch, idx, r: state.results[ch.key] || {} }));
+  const extras = duplicateExtras();
+  const all = state.channels.map((ch, idx) => ({ ch, idx, r: state.results[ch.key] || {} })).filter((x) => !extras.has(x.ch.key));
   const live = all.filter((x) => x.r.live).sort((a, b) =>
     (viewersNum(b.r.viewers) - viewersNum(a.r.viewers)) || ((a.r.startedAt || Infinity) - (b.r.startedAt || Infinity)));
   const rest = all.filter((x) => !x.r.live);
@@ -1102,6 +1147,7 @@ const publicState = () => ({
   results: state.results,
   pollMinutes: state.pollMinutes,
   pausedUntil: state.pausedUntil || 0, stopped: !!state.stopped, dismissed: state.dismissed || {},
+  duplicates: duplicateGroups().map((g) => g.map((c) => c.key)),
   update: state.update || {}, autoUpdate: ENV.autoUpdate, quiet: state.quiet || {}, quietNow: inQuiet(), version: APP_VERSION, repo: REPO, logCount: (state.diagLog || []).length,
   lastCheckAt: state.lastCheckAt || null,
   nextCheckAt: state.nextCheckAt || null,
@@ -1159,6 +1205,13 @@ const server = http.createServer(async (req, res) => {
       const m = Math.max(0, Number(b.minutes) || 0);
       state.pausedUntil = m ? Date.now() + m * 60000 : 0; saveState();
       return sendJson(res, 200, publicState());
+    }
+    if (req.method === 'POST' && p === '/api/dedupe') {
+      const extras = duplicateExtras();
+      state.channels = state.channels.filter((c) => !extras.has(c.key));
+      for (const k of extras) delete state.results[k];
+      saveState();
+      return sendJson(res, 200, { ...publicState(), removed: extras.size });
     }
     if (req.method === 'POST' && p === '/api/quiet') {
       const b = await body();

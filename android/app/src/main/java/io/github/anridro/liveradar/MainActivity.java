@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * fs);
         t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTypeface(pal.face, bold ? Typeface.BOLD : Typeface.NORMAL);
         return t;
     }
 
@@ -157,7 +157,7 @@ public class MainActivity extends Activity {
         b.setText(s);
         b.setAllCaps(false);
         b.setStateListAnimator(null);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTypeface(pal.face, Typeface.BOLD);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14 * fs);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
@@ -297,11 +297,14 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(pal.bg);
+        root.setBackground(pal.backdrop());
 
         header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable hg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{pal.btn, pal.accent});
+        GradientDrawable hg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                pal.effect == Palette.FX_IOS ? new int[]{pal.btn, pal.btn}
+                        : pal.effect == Palette.FX_GLASS ? new int[]{Palette.alpha(pal.btn, 25), Palette.alpha(pal.accent, 25)}
+                        : new int[]{pal.btn, pal.accent});
         hg.setCornerRadii(new float[]{0, 0, 0, 0, dp(22), dp(22), dp(22), dp(22)});
         header.setBackground(hg);
         header.setPadding(dp(16), dp(12), dp(8), dp(12));
@@ -474,7 +477,7 @@ public class MainActivity extends Activity {
         Map<String, Result> res = Store.results(this);
         List<Channel> live = Store.liveVisible(this, channels, res);
         updateStatus(channels, live.size());
-        if (tab == TAB_LIVE) renderLive(channels, res, live);
+        if (tab == TAB_LIVE) renderLive(Store.withoutDuplicates(channels, res), res, live);
         else renderSettings(channels, res);
     }
 
@@ -1165,6 +1168,33 @@ public class MainActivity extends Activity {
             bt.setPadding(0, dp(8), 0, 0);
             cc.addView(bt);
         }
+        final List<List<Channel>> dups = Store.duplicateGroups(channels, res);
+        if (!dups.isEmpty()) {
+            int extra = 0;
+            StringBuilder sb = new StringBuilder();
+            for (List<Channel> g : dups) {
+                extra += g.size() - 1;
+                Result r0 = res.get(g.get(0).key);
+                sb.append("\n• ").append(r0 != null ? r0.displayName(g.get(0)) : g.get(0).label).append(": ");
+                for (int i = 0; i < g.size(); i++) sb.append(i > 0 ? "  ·  " : "").append(g.get(i).pageUrl().replaceFirst("^https://(www\\.)?", ""));
+            }
+            final int ex = extra;
+            TextView dw = text("Найдены повторы: " + dups.size() + " канал(ов) добавлены несколько раз, лишних записей: " + extra + sb, 12.5f, pal.err, false);
+            dw.setPadding(0, dp(10), 0, dp(4));
+            cc.addView(dw);
+            Button dd = button("Убрать повторы", true);
+            dd.setOnClickListener(v -> dialog().setTitle("Убрать повторы?")
+                    .setMessage("Будет удалено лишних записей: " + ex + ". В каждой группе останется первая ссылка, канал продолжит отслеживаться.")
+                    .setPositiveButton("Убрать", (d, w) -> {
+                        java.util.Set<String> keys = Store.duplicateExtras(channels, res);
+                        int n = Store.removeKeys(this, keys);
+                        toast("Удалено повторов: " + n);
+                        render();
+                        LiveWidget.updateAll(this);
+                    })
+                    .setNegativeButton("Отмена", null).show());
+            cc.addView(dd, wrap(0, 4));
+        }
         if (channels.isEmpty()) {
             TextView e = text("Список пуст. Добавьте каналы на вкладке «Эфиры» или кнопками выше.", 13, pal.muted, false);
             e.setPadding(0, dp(10), 0, 0);
@@ -1313,9 +1343,51 @@ public class MainActivity extends Activity {
             }
         });
         lc.addView(sb);
+
+        // Шрифт, эффект и прозрачность — поверх выбранной темы
+        settingRow(lc, "Шрифт", Store.fontFace(this) < 0 ? "как в теме" : "свой", Palette.FONT_NAMES[fontIndex()], v ->
+                dialog().setTitle("Шрифт").setSingleChoiceItems(Palette.FONT_NAMES, fontIndex(), (d, w) -> {
+                    Store.setLook(this, "fontFace", w);
+                    d.dismiss();
+                    rebuild();
+                }).setNegativeButton("Отмена", null).show());
+        settingRow(lc, "Эффект", "стекло, Аэро (как Windows 7), iOS", Palette.FX_NAMES[pal.effect], v ->
+                dialog().setTitle("Эффект").setSingleChoiceItems(Palette.FX_NAMES, pal.effect, (d, w) -> {
+                    Store.setLook(this, "effect", w);
+                    d.dismiss();
+                    rebuild();
+                }).setNegativeButton("Отмена", null).show());
+        final TextView opLabel = text(pal.effect == Palette.FX_NONE ? "Прозрачность карточек: включите эффект"
+                : "Прозрачность карточек: " + pal.opacity + "%", 14.5f, pal.fg, false);
+        opLabel.setPadding(0, dp(10), 0, 0);
+        lc.addView(opLabel);
+        SeekBar ob = new SeekBar(this);
+        ob.setMax(14); // 0…70 с шагом 5
+        ob.setProgress(pal.opacity / 5);
+        ob.setEnabled(pal.effect != Palette.FX_NONE);
+        ob.setProgressTintList(ColorStateList.valueOf(pal.btn));
+        ob.setThumbTintList(ColorStateList.valueOf(pal.btn));
+        ob.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int p, boolean user) {
+                opLabel.setText("Прозрачность карточек: " + p * 5 + "%");
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                Store.setLook(MainActivity.this, "opacity", s.getProgress() * 5);
+                rebuild();
+            }
+        });
+        lc.addView(ob);
+
         Button reset = button("Сбросить оформление", false);
         reset.setOnClickListener(v -> {
             Store.setTheme(this, 0);
+            Store.resetLook(this);
             Store.setFontScale(this, 100);
             rebuild();
         });
@@ -1386,6 +1458,12 @@ public class MainActivity extends Activity {
             Store.setQuiet(this, true, from ? v : Store.quietFrom(this), from ? Store.quietTo(this) : v);
             render();
         }, cur / 60, cur % 60, true).show();
+    }
+
+    int fontIndex() {
+        int f = Store.fontFace(this);
+        if (f >= 0) return Math.min(f, Palette.FONT_NAMES.length - 1);
+        return pal.face == Typeface.MONOSPACE ? Palette.FONT_MONO : pal.face == Typeface.SERIF ? Palette.FONT_SERIF : Palette.FONT_DEFAULT;
     }
 
     // ---------- пауза и остановка проверок ----------

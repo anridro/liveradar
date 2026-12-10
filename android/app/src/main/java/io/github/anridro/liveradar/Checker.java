@@ -43,6 +43,7 @@ public final class Checker {
             r.handle = prev.handle;
             r.channelTitle = prev.channelTitle;
             r.notifiedVideoId = prev.notifiedVideoId;
+            r.channelId = prev.channelId;
         }
         r.error = e instanceof OutOfMemoryError ? "не хватило памяти" : Util.errorText(e);
         r.netError = Bypass.isNetworkError(e);
@@ -58,6 +59,7 @@ public final class Checker {
             r.notifiedVideoId = prev.notifiedVideoId;
             r.checkedAt = System.currentTimeMillis();
             if (r.avatar == null) r.avatar = prev.avatar;
+            if (r.channelId == null) r.channelId = prev.channelId;
 
             if (r.live && r.videoId != null) {
                 if ("youtube".equals(ch.platform)) {
@@ -160,6 +162,11 @@ public final class Checker {
                 final Map<String, Result> prev = Store.results(c);
                 Map<String, Result> fresh;
                 try (Bypass.Session bypass = Bypass.open(c)) {
+                    // повторы одного канала (добавлен разными ссылками) не проверяем: лишние запросы и двойные уведомления
+                    java.util.Set<String> extras = Store.duplicateExtras(channels, prev);
+                    List<Channel> todo = new ArrayList<>();
+                    for (Channel ch : channels) if (!extras.contains(ch.key)) todo.add(ch);
+                    channels = todo;
                     fresh = runAll(c, channels, prev);
                     // Сетевые ошибки напрямую — возможно, блокировка: включаем обход и проверяем их снова.
                     List<Channel> failed = new ArrayList<>();
