@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Инструкция по установке
+    url: https://github.com/anridro/liveradar/blob/main/INSTALL.md
+    about: Как установить расширение, приложение для Android и версию для NAS.
