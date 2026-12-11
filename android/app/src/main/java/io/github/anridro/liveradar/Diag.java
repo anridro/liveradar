@@ -143,6 +143,8 @@ public final class Diag {
         sb.append("Интервал: ").append(Store.interval(c)).append(" мин; состояние: ").append(Store.checkState(c)).append('\n');
         int ytN = 0;
         for (Channel ch : Store.channels(c)) if ("youtube".equals(ch.platform)) ytN++;
+        sb.append("Ключ YouTube API: ").append(YtApi.key(c).isEmpty() ? "не задан" : "задан").append('\n');
+        if (!YtApi.text(c, ytN).isEmpty()) sb.append(YtApi.text(c, ytN)).append('\n');
         if (ytN > 0) {
             String t = YtPace.text(c, ytN);
             sb.append(t.isEmpty() ? "YouTube: раз в " + YtPace.period(c, ytN) + " мин" : t);

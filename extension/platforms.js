@@ -347,11 +347,108 @@
 
   const isYtBlock = (msg) => /HTTP (403|429)|ytInitialData|капч/i.test(String(msg || ''));
 
+
+  // ---------- YouTube Data API: свой ключ пользователя (необязательно) ----------
+  // С ключом YouTube проверяется через официальный API, а не по страницам: IP-адрес не страдает.
+  // Расход квоты за круг: 1 ед. на канал (последние 5 роликов) + 1 ед. на каждые 50 роликов.
+  // Бесплатно — 10 000 ед. в сутки; интервал подбирается так, чтобы уложиться в ~9 000.
+  const YT_API = 'https://www.googleapis.com/youtube/v3/';
+  const YT_API_PER_CH = 5;
+
+  function ytApiUnits(n) { return n + Math.ceil((n * YT_API_PER_CH) / 50); }
+  function ytApiMinutes(n) { return n ? Math.max(5, Math.ceil(1440 / (9000 / ytApiUnits(n)))) : 5; }
+
+  async function ytApiGet(path, params, key, fetchFn, timeoutMs) {
+    const q = new URLSearchParams({ ...params, key });
+    let r;
+    try { r = await fetchFn(YT_API + path + '?' + q, { signal: AbortSignal.timeout(timeoutMs || 20000) }); }
+    catch (e) { throw new Error('YouTube API: нет связи'); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const reason = (j.error && j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || '';
+      const msg = (j.error && j.error.message) || '';
+      let e;
+      if (/quotaExceeded|dailyLimitExceeded/.test(reason)) { e = new Error('YouTube API: дневной лимит ключа исчерпан'); e.fatal = 'quota'; }
+      else if (/keyInvalid|API key not valid|keyExpired/i.test(reason + msg)) { e = new Error('YouTube API: ключ недействителен'); e.fatal = 'key'; }
+      else if (r.status === 403) { e = new Error('YouTube API: доступ запрещён (включите YouTube Data API v3 для ключа)'); e.fatal = 'key'; }
+      else if (r.status === 404) { e = new Error('YouTube: у канала нет роликов'); e.nf = true; }
+      else e = new Error('YouTube API: ошибка ' + r.status);
+      throw e;
+    }
+    return j;
+  }
+
+  // Проверка списка каналов YouTube по ключу. prevOf(key) — прошлый результат канала.
+  // Возвращает { results: { key: результат }, fatal: '' | 'quota' | 'key', error }.
+  // При fatal остальные каналы не проверены — их можно проверить по страницам.
+  async function ytApiCheckAll(list, prevOf, key, opts) {
+    const fetchFn = (opts && opts.fetch) || fetch, t = opts && opts.timeoutMs;
+    const results = {}, info = {}, vids = {};
+    const get = (path, params) => ytApiGet(path, params, key, fetchFn, t);
+    try {
+      for (let i = 0; i < list.length; i += 6) {
+        await Promise.all(list.slice(i, i + 6).map(async (ch) => {
+          const prev = prevOf(ch.key) || {};
+          try {
+            let cid = ytChannelId(ch, prev), avatar = prev.avatar || null, title = prev.channelTitle || null, handle = prev.handle || null;
+            if (!cid || !title) {
+              const p = { part: 'snippet' };
+              if (cid) p.id = cid;
+              else if (ch.key.charAt(0) === '@') p.forHandle = ch.key;
+              else if (/^user\//.test(ch.key)) p.forUsername = ch.key.slice(5);
+              else throw new Error('YouTube API: не удалось определить канал — он будет проверен по странице');
+              const j = await get('channels', p);
+              const c = j.items && j.items[0];
+              if (!c) throw new Error('YouTube: канал не найден');
+              cid = c.id;
+              title = (c.snippet && c.snippet.title) || title;
+              avatar = avatar || (c.snippet && c.snippet.thumbnails && c.snippet.thumbnails.default && c.snippet.thumbnails.default.url) || null;
+              handle = handle || (c.snippet && c.snippet.customUrl) || null;
+            }
+            info[ch.key] = { cid, avatar, title, handle };
+            const j = await get('playlistItems', { part: 'contentDetails', playlistId: 'UU' + cid.slice(2), maxResults: YT_API_PER_CH });
+            vids[ch.key] = (j.items || []).map((x) => x.contentDetails && x.contentDetails.videoId).filter(Boolean);
+          } catch (e) {
+            if (e.fatal) throw e;
+            if (e.nf) { info[ch.key] = info[ch.key] || {}; vids[ch.key] = []; }
+            else results[ch.key] = { error: e.message };
+          }
+        }));
+      }
+      const all = [...new Set(Object.values(vids).flat())], byId = {};
+      for (let i = 0; i < all.length; i += 50) {
+        const j = await get('videos', { part: 'snippet,liveStreamingDetails', id: all.slice(i, i + 50).join(',') });
+        for (const v of j.items || []) byId[v.id] = v;
+      }
+      for (const ch of list) {
+        if (results[ch.key] || !info[ch.key]) continue;
+        const c = info[ch.key];
+        const vs = (vids[ch.key] || []).map((id) => byId[id]).filter(Boolean);
+        const live = vs.find((v) => v.snippet && v.snippet.liveBroadcastContent === 'live');
+        const upcoming = vs.some((v) => v.snippet && v.snippet.liveBroadcastContent === 'upcoming');
+        const base = { platform: 'youtube', live: false, avatar: c.avatar || null, handle: c.handle || null, channelTitle: c.title || null,
+          channelId: c.cid || null, upcoming, viaApi: true };
+        if (live) {
+          const d = live.liveStreamingDetails || {};
+          results[ch.key] = { ...base, live: true, videoId: live.id, title: live.snippet.title || '',
+            viewers: d.concurrentViewers != null ? Number(d.concurrentViewers).toLocaleString('ru-RU') : null,
+            startedAt: d.actualStartTime ? Date.parse(d.actualStartTime) : null,
+            thumbnail: (live.snippet.thumbnails && live.snippet.thumbnails.medium && live.snippet.thumbnails.medium.url) || null };
+        } else results[ch.key] = base;
+      }
+      return { results, fatal: '', error: '' };
+    } catch (e) {
+      if (!e.fatal) throw e;
+      return { results, fatal: e.fatal, error: e.message };
+    }
+  }
+
   const api = {
     PLATFORM_NAMES, parsePlatformInput, platformOf, checkPlatform, checkTwitch, checkKick,
     parseTwitchGql, parseTwitchPage, parseKickV2, parseKickOfficial, parseKickTime,
     ytSafeMinutes, ytPeriod, ytDue, ytAfterRound, ytGap, ytChannelId, ytFeedUrl, parseYtFeed, ytFeedUsable,
     ytNeedPage, ytHasUpcoming, isYtBlock, ytPaceText,
+    ytApiUnits, ytApiMinutes, ytApiCheckAll,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Platforms = api;

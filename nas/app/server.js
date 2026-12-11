@@ -13,7 +13,7 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 // Файлы программы, которые скачивает автообновление (новая версия может дополнить список).
 const UPDATE_FILES = ['server.js', 'platforms.js', 'index.html'];
 const UPDATE_SOURCE = (process.env.LIVERADAR_SOURCE || 'https://raw.githubusercontent.com/anridro/liveradar/main/nas/app').replace(/\/$/, '');
@@ -57,6 +57,8 @@ const ENV = {
   defaultPoll: Number(process.env.POLL_MINUTES) || 5,
   kickClientId: (process.env.KICK_CLIENT_ID || '').trim(),
   kickClientSecret: (process.env.KICK_CLIENT_SECRET || '').trim(),
+  // Свой ключ YouTube Data API (необязательно): YouTube проверяется через API, а не по страницам.
+  ytApiKey: (process.env.YOUTUBE_API_KEY || '').trim(),
   // Табло «Сейчас в эфире»: одно сообщение, которое бот обновляет после каждой проверки.
   boardMin: process.env.LIVE_BOARD_MIN === undefined || process.env.LIVE_BOARD_MIN === '' ? 2 : Math.max(0, Number(process.env.LIVE_BOARD_MIN) || 0),
   boardPin: !/^(0|false|no)$/i.test(process.env.LIVE_BOARD_PIN || 'true'),
@@ -526,11 +528,15 @@ async function checkYouTube(ch, prev) {
   return { ...parsed, upcoming: Platforms.ytHasUpcoming(html), pageAt: now, feedIds: feedIds || prev.feedIds || null, feedBad };
 }
 
-async function checkChannel(ch, prev) {
+async function checkChannel(ch, prev, pre) {
   try {
     const platform = Platforms.platformOf(ch);
     let r;
-    if (platform === 'youtube') {
+    if (platform === 'youtube' && pre) {
+      // результат уже получен через YouTube Data API
+      r = { ...pre, url: pre.videoId ? `https://www.youtube.com/watch?v=${pre.videoId}` : null };
+      if (r.live && !r.startedAt && prev.videoId === r.videoId) r.startedAt = prev.startedAt || null;
+    } else if (platform === 'youtube') {
       const y = await checkYouTube(ch, prev);
       if (y.viaFeed) return y;   // по ленте ничего нового — статус прежний, страницу не открывали
       r = { ...y, platform, url: y.videoId ? `https://www.youtube.com/watch?v=${y.videoId}` : null };
@@ -547,7 +553,7 @@ async function checkChannel(ch, prev) {
     r.notifiedVideoId = prev.notifiedVideoId || null;
     r.checkedAt = Date.now();
     if (r.live && r.videoId) {
-      if (platform !== 'youtube') { /* время начала уже есть */ }
+      if (platform !== 'youtube' || r.startedAt) { /* время начала уже есть */ }
       else if (prev.videoId === r.videoId && prev.startedAt) r.startedAt = prev.startedAt;
       else { try { r.startedAt = await fetchStreamStart(r.videoId); } catch { r.startedAt = null; } }
       if (r.notifiedVideoId !== r.videoId) {
@@ -591,6 +597,17 @@ function ytPaceText() {
   return t;
 }
 
+// Ключ YouTube Data API: из переменной YOUTUBE_API_KEY или заданный на веб-странице.
+const ytApiKey = () => ENV.ytApiKey || state.ytKey || '';
+function ytApiText() {
+  if (!ytApiKey()) return '';
+  const n = state.channels.filter((c) => Platforms.platformOf(c) === 'youtube').length;
+  const a = state.ytApi || {};
+  let t = `YouTube через API (свой ключ): раз в ${Math.max(state.pollMinutes, Platforms.ytApiMinutes(n))} мин, ~${Platforms.ytApiUnits(n)} ед. квоты за проверку`;
+  if (a.offUntil > Date.now()) t += `; ${a.lastError || 'ошибка ключа'} — до ${formatTime(a.offUntil)} проверяю по страницам`;
+  return t;
+}
+
 async function doCheckAll() {
   const extras = duplicateExtras();   // повторы одного канала не проверяем: лишние запросы и двойные уведомления
   const channels = state.channels.filter((c) => !extras.has(c.key));
@@ -600,7 +617,31 @@ async function doCheckAll() {
   const manual = forceYt; forceYt = false;
   const ytNow = allYt.length > 0 && Platforms.ytDue(state.ytPace, start, manual);
   // новые каналы (ещё ни разу не проверены) проверяем сразу, остальные — в безопасном темпе
-  const yt = ytNow ? allYt : allYt.filter((c) => !state.results[c.key]?.checkedAt);
+  let yt = ytNow ? allYt : allYt.filter((c) => !state.results[c.key]?.checkedAt);
+  // Свой ключ YouTube API: YouTube — через API (по страницам — только то, что API не смог)
+  const apiPre = {};
+  state.ytApi = state.ytApi || {};
+  if (ytApiKey() && allYt.length && !(state.ytApi.offUntil > start)) {
+    const apiDue = manual || !(state.ytApi.nextAt > start) || allYt.some((c) => !state.results[c.key]?.checkedAt);
+    if (apiDue) {
+      let res;
+      try { res = await Platforms.ytApiCheckAll(allYt, (k) => state.results[k], ytApiKey(), { fetch, timeoutMs: FETCH_TIMEOUT_MS }); }
+      catch (e) { res = { results: {}, fatal: 'net', error: e.message }; }
+      state.ytApi.nextAt = start + Math.max(state.pollMinutes, Platforms.ytApiMinutes(allYt.length)) * 60000 - 45000;
+      if (res.fatal) {
+        // лимит исчерпан или ключ не работает: пока проверяем по страницам в безопасном темпе
+        state.ytApi.offUntil = start + (res.fatal === 'quota' ? 6 * 3600000 : res.fatal === 'key' ? 3600000 : 10 * 60000);
+        state.ytApi.lastError = res.error;
+        diag('youtube api', res.error);
+        log(res.error);
+      } else {
+        state.ytApi.lastError = '';
+        for (const k in res.results) if (!res.results[k].error) apiPre[k] = res.results[k];
+        yt = allYt.filter((c) => !apiPre[c.key]);   // API не смог (канал не найден и т. п.) — по странице
+      }
+    } else yt = allYt.filter((c) => !state.results[c.key]?.checkedAt);
+  }
+  const apiList = allYt.filter((c) => apiPre[c.key]);
   const period = Platforms.ytPeriod(state.ytPace, allYt.length, state.pollMinutes);
   ytStats = { pages: 0, feeds: 0, blocks: 0, skipped: 0 };
   let ytRow = 0;
@@ -628,8 +669,15 @@ async function doCheckAll() {
     };
     return Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
   };
-  await Promise.all([runList(other, CHECK_CONCURRENCY, false), runList(yt, 1, true)]);
-  if (ytNow) {
+  const runApi = async () => {
+    for (const ch of apiList) {
+      const was = state.results[ch.key] || {};
+      const r = await checkChannel(ch, was, apiPre[ch.key]);
+      if (state.channels.some((c) => c.key === ch.key)) state.results[ch.key] = r;
+    }
+  };
+  await Promise.all([runList(other, CHECK_CONCURRENCY, false), runList(yt, 1, true), runApi()]);
+  if (ytNow && yt.length) {
     const before = (state.ytPace && state.ytPace.level) || 0;
     state.ytPace = Platforms.ytAfterRound(state.ytPace, allYt.length, state.pollMinutes, start, ytStats);
     if (ytStats.skipped) log(`YouTube ограничил запросы: пропущено ${ytStats.skipped} каналов`);
@@ -889,6 +937,7 @@ async function selfTest() {
   L.push('Каналов: ' + state.channels.length + ' ' + JSON.stringify(by));
   for (const p in err) L.push(`С ошибкой (${p}): ${err[p].length}, например: ${err[p][0]}`);
   L.push(`Интервал: ${state.pollMinutes} мин; состояние: ${checkStateText()}`);
+  L.push(ytApiKey() ? ytApiText() : 'Ключ YouTube API: не задан (YouTube проверяется по страницам)');
   if (ytPaceText()) {
     const last = state.ytPace?.last;
     L.push(ytPaceText() + (last ? `; последний круг: страниц ${last.pages}, лент ${last.feeds}, отказов ${last.blocks}, пропущено ${last.skipped}` : ''));
@@ -1207,7 +1256,8 @@ const publicState = () => ({
   channels: state.channels,
   results: state.results,
   pollMinutes: state.pollMinutes,
-  ytPace: ytPaceText(),
+  ytPace: ytApiKey() && !(state.ytApi?.offUntil > Date.now()) ? ytApiText() : ytPaceText(),
+  ytKey: ytApiKey() ? (ENV.ytApiKey ? 'env' : 'set') : '',
   pausedUntil: state.pausedUntil || 0, stopped: !!state.stopped, dismissed: state.dismissed || {},
   duplicates: duplicateGroups().map((g) => g.map((c) => c.key)),
   update: state.update || {}, autoUpdate: ENV.autoUpdate, quiet: state.quiet || {}, quietNow: inQuiet(), version: APP_VERSION, repo: REPO, logCount: (state.diagLog || []).length,
@@ -1274,6 +1324,14 @@ const server = http.createServer(async (req, res) => {
       for (const k of extras) delete state.results[k];
       saveState();
       return sendJson(res, 200, { ...publicState(), removed: extras.size });
+    }
+    if (req.method === 'POST' && p === '/api/ytkey') {
+      const b = await body();
+      state.ytKey = String(b.key || '').trim().slice(0, 100);
+      state.ytApi = {};   // новый ключ — пробуем сразу
+      await saveState();
+      checkAll(true);
+      return sendJson(res, 200, publicState());
     }
     if (req.method === 'POST' && p === '/api/quiet') {
       const b = await body();

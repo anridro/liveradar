@@ -514,7 +514,11 @@ public class MainActivity extends Activity {
                 .append(" · каждые ").append(intervalLabel(Store.interval(this)));
         int ytN = 0;
         for (Channel ch : channels) if ("youtube".equals(ch.platform)) ytN++;
-        String ytPace = YtPace.text(this, ytN);
+        String ytPace = YtApi.text(this, ytN);
+        if (ytPace.isEmpty() || !YtApi.active(this, System.currentTimeMillis())) {
+            String pg = YtPace.text(this, ytN);
+            ytPace = ytPace.isEmpty() ? pg : ytPace + (pg.isEmpty() ? "" : " · " + pg);
+        }
         if (!ytPace.isEmpty()) st.append(" · ").append(ytPace);
         if (last > 0) st.append(" · ").append(Util.hhmm(last));
         if (Bypass.lastUsed(this)) st.append(" · обход блокировок");
@@ -1100,6 +1104,38 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    void ytKeyDialog() {
+        final EditText et = new EditText(this);
+        et.setHint(YtApi.key(this).isEmpty() ? "AIza…" : "ключ задан — введите новый, чтобы заменить");
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        et.setSingleLine(true);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * fs);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog.Builder b = dialog().setTitle("Ключ YouTube API")
+                .setMessage("С ключом YouTube проверяется через официальный YouTube Data API, а не по страницам — "
+                        + "YouTube не будет ограничивать ваш IP-адрес.\n\nКлюч бесплатный: Google Cloud Console → создать проект → "
+                        + "включить «YouTube Data API v3» → «Учётные данные» → «Создать ключ API». Бесплатно 10 000 единиц в сутки, "
+                        + "интервал проверки YouTube подберётся сам.\n\nКлюч хранится только на этом телефоне и отправляется только в Google.")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    String k = et.getText().toString().trim();
+                    if (k.isEmpty()) return;
+                    YtApi.setKey(this, k);
+                    toast("Ключ сохранён, проверяю");
+                    render();
+                    Checker.checkAsync(this);
+                })
+                .setNegativeButton("Отмена", null);
+        if (!YtApi.key(this).isEmpty()) b.setNeutralButton("Убрать ключ", (d, w) -> {
+            YtApi.setKey(this, "");
+            toast("Ключ убран: YouTube снова проверяется по страницам");
+            render();
+        });
+        b.show();
+    }
+
     void customBypassDialog() {
         final EditText et = new EditText(this);
         et.setText(Bypass.customCmd(this));
@@ -1299,6 +1335,8 @@ public class MainActivity extends Activity {
         // Проверка
         LinearLayout pc = card("ПРОВЕРКА И УВЕДОМЛЕНИЯ");
         settingRow(pc, "Интервал проверки", "от 5 минут до 3 часов", intervalLabel(Store.interval(this)), v -> intervalDialog());
+        settingRow(pc, "Ключ YouTube API", "необязательно: YouTube через API, без ограничений по IP",
+                YtApi.key(this).isEmpty() ? "нет" : "задан", v -> ytKeyDialog());
         CheckBox endCb = check(pc, "Сообщать о конце эфира", Store.notifyEnd(this));
         endCb.setOnCheckedChangeListener((v, on) -> Store.setNotifyEnd(this, on));
         // Режим тишины

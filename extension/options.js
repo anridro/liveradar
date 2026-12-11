@@ -23,6 +23,8 @@ async function refresh() {
     },
   });
   lastState = state;
+  $('#ytKeyStatus').textContent = (state.ytKeySet ? 'Ключ сохранён. ' : 'Ключ не задан — YouTube проверяется по страницам в безопасном темпе. ') + (state.ytPaceText || '');
+  $('#clearYtKey').hidden = !state.ytKeySet;
   if (!quietTouched && state.quiet) {
     $('#quietOn').checked = !!state.quiet.on; $('#quietFrom').value = state.quiet.from; $('#quietTo').value = state.quiet.to;
     $('#quietStatus').textContent = state.quiet.on ? (state.quietNow ? `🌙 Сейчас время тишины, до ${state.quiet.to}.` : `Тишина каждый день с ${state.quiet.from} до ${state.quiet.to}.`) : '';
@@ -207,6 +209,20 @@ $('#clearDiag').onclick = async () => {
   await send({ type: 'clearDiag' });
   $('#updStatus').textContent = 'Журнал ошибок очищен.';
   $('#runDiag').click();
+};
+
+// ---------- ключ YouTube API ----------
+$('#saveYtKey').onclick = async () => {
+  const key = $('#ytKey').value.trim();
+  if (!key) return;
+  await send({ type: 'setYtKey', key });
+  $('#ytKey').value = '';
+  refresh();
+};
+$('#clearYtKey').onclick = async () => {
+  if (!confirm('Убрать ключ YouTube API? YouTube снова будет проверяться по страницам.')) return;
+  await send({ type: 'setYtKey', key: '' });
+  refresh();
 };
 
 // ---------- режим тишины ----------

@@ -15,14 +15,28 @@ const CHECK_CONCURRENCY = 3;
 const DEFAULT_ICON = 'icon128.png';
 
 // ---------- Хранилище ----------
+function ytStateText(s) {
+  const n = (s.channels || []).filter((c) => Platforms.platformOf(c) === 'youtube').length;
+  const api = s.ytApi || {};
+  if (s.ytKey && n) {
+    if (api.offUntil > Date.now()) {
+      return (api.lastError || 'Ключ YouTube API не работает') + ' — до ' + new Date(api.offUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        + ' проверяю по страницам. ' + Platforms.ytPaceText(s.ytPace, n, s.pollMinutes || 5);
+    }
+    return 'YouTube через API (свой ключ): раз в ' + Math.max(s.pollMinutes || 5, Platforms.ytApiMinutes(n)) + ' мин, ~' + Platforms.ytApiUnits(n) + ' ед. квоты за проверку';
+  }
+  return Platforms.ytPaceText(s.ytPace, n, s.pollMinutes || 5);
+}
+
 async function getState() {
-  const s = await ext.storage.local.get(['channels', 'lastResults', 'pollMinutes', 'ytPace']);
+  const s = await ext.storage.local.get(['channels', 'lastResults', 'pollMinutes', 'ytPace', 'ytKey', 'ytApi']);
   const x = await LRExtra.get();
   return {
     channels: s.channels || [],
     lastResults: s.lastResults || {},
     pollMinutes: s.pollMinutes || 5,
-    ytPaceText: Platforms.ytPaceText(s.ytPace, (s.channels || []).filter((c) => Platforms.platformOf(c) === 'youtube').length, s.pollMinutes || 5),
+    ytPaceText: ytStateText(s),
+    ytKeySet: !!s.ytKey,
     pausedUntil: x.pausedUntil, stopped: x.stopped, dismissed: x.dismissed, update: x.update,
     lastCheck: x.lastCheck, quiet: x.quiet, quietNow: x.quietNow, version: x.version, browser: x.browser, repo: x.repo, logCount: x.diagLog.length,
   };
@@ -423,11 +437,15 @@ async function checkYouTube(ch, prev) {
   return { ...parsed, upcoming: Platforms.ytHasUpcoming(html), pageAt: now, feedIds: feedIds || prev.feedIds || null, feedBad };
 }
 
-async function checkChannel(ch, prev) {
+async function checkChannel(ch, prev, pre) {
   try {
     const platform = Platforms.platformOf(ch);
     let r;
-    if (platform === 'youtube') {
+    if (platform === 'youtube' && pre) {
+      // результат уже получен через YouTube Data API (свой ключ)
+      r = { ...pre, url: pre.videoId ? `https://www.youtube.com/watch?v=${pre.videoId}` : null };
+      if (r.live && !r.startedAt && prev.videoId === r.videoId) r.startedAt = prev.startedAt || null;
+    } else if (platform === 'youtube') {
       const y = await checkYouTube(ch, prev);
       if (y.viaFeed) return y;   // по ленте ничего нового — статус прежний, страницу не открывали
       r = {
@@ -447,7 +465,7 @@ async function checkChannel(ch, prev) {
     r.checkedAt = Date.now();
 
     if (r.live && r.videoId) {
-      if (platform !== 'youtube') {
+      if (platform !== 'youtube' || r.startedAt) {
         // У Twitch и Kick время начала приходит сразу.
       } else if (prev.videoId === r.videoId && prev.startedAt) {
         r.startedAt = prev.startedAt;
@@ -483,7 +501,7 @@ async function checkChannel(ch, prev) {
 async function doCheckAll() {
   const { channels, lastResults, pollMinutes } = await getState();
   const store = (globalThis.browser || globalThis.chrome).storage.local;
-  const { ytPace } = await store.get('ytPace');
+  const { ytPace, ytKey, ytApi: ytApi0 } = await store.get(['ytPace', 'ytKey', 'ytApi']);
   const fresh = {};
   const allYt = channels.filter((c) => Platforms.platformOf(c) === 'youtube');
   const other = channels.filter((c) => Platforms.platformOf(c) !== 'youtube');
@@ -491,7 +509,29 @@ async function doCheckAll() {
   const manual = forceYt; forceYt = false;
   const ytNow = allYt.length > 0 && Platforms.ytDue(ytPace, start, manual);
   // новые каналы (ещё ни разу не проверены) — сразу, остальные YouTube — в безопасном темпе
-  const yt = ytNow ? allYt : allYt.filter((c) => !lastResults[c.key]?.checkedAt);
+  let yt = ytNow ? allYt : allYt.filter((c) => !lastResults[c.key]?.checkedAt);
+  // Свой ключ YouTube API: YouTube — через API, по страницам — только то, что API не смог
+  const apiPre = {};
+  const ytApi = { ...(ytApi0 || {}) };
+  if (ytKey && allYt.length && !(ytApi.offUntil > start)) {
+    if (manual || !(ytApi.nextAt > start) || allYt.some((c) => !lastResults[c.key]?.checkedAt)) {
+      let res;
+      try { res = await Platforms.ytApiCheckAll(allYt, (k) => lastResults[k], ytKey, { fetch: (u, o) => fetch(u, o), timeoutMs: FETCH_TIMEOUT_MS }); }
+      catch (e) { res = { results: {}, fatal: 'net', error: e.message }; }
+      ytApi.nextAt = start + Math.max(pollMinutes, Platforms.ytApiMinutes(allYt.length)) * 60000 - 45000;
+      if (res.fatal) {
+        // лимит исчерпан или ключ не работает — пока проверяем по страницам в безопасном темпе
+        ytApi.offUntil = start + (res.fatal === 'quota' ? 6 * 3600000 : res.fatal === 'key' ? 3600000 : 10 * 60000);
+        ytApi.lastError = res.error;
+        LRExtra.log('youtube api', res.error);
+      } else {
+        ytApi.lastError = '';
+        for (const k in res.results) if (!res.results[k].error) apiPre[k] = res.results[k];
+        yt = allYt.filter((c) => !apiPre[c.key]);
+      }
+    } else yt = allYt.filter((c) => !lastResults[c.key]?.checkedAt);
+    await store.set({ ytApi });
+  }
   const period = Platforms.ytPeriod(ytPace, allYt.length, pollMinutes);
   ytStats = { pages: 0, feeds: 0, blocks: 0, skipped: 0 };
   let i = 0;
@@ -516,8 +556,11 @@ async function doCheckAll() {
       fresh[ch.key] = r;
     }
   };
-  await Promise.all([...Array.from({ length: CHECK_CONCURRENCY }, worker), ytWorker()]);
-  if (ytNow) {
+  const apiWorker = async () => {
+    for (const ch of allYt) if (apiPre[ch.key]) fresh[ch.key] = await checkChannel(ch, lastResults[ch.key] || {}, apiPre[ch.key]);
+  };
+  await Promise.all([...Array.from({ length: CHECK_CONCURRENCY }, worker), ytWorker(), apiWorker()]);
+  if (ytNow && yt.length) {
     const pace = Platforms.ytAfterRound(ytPace, allYt.length, pollMinutes, start, ytStats);
     await store.set({ ytPace: pace });
     if (pace.changed === 'slower') LRExtra.log('проверка youtube', `YouTube ограничил запросы — проверяю YouTube реже: раз в ${pace.period} мин`);
@@ -680,6 +723,12 @@ const handlers = {
       await updateBadge(channels, lastResults);
     });
     return { ok: true };
+  },
+
+  async setYtKey(msg) {
+    await ext.storage.local.set({ ytKey: String(msg.key || '').trim().slice(0, 100), ytApi: {} });
+    checkAll(true);
+    return getState();
   },
 
   async setQuiet(msg) {

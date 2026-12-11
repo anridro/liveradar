@@ -26,9 +26,15 @@ public final class Http {
 
     public static class StatusException extends IOException {
         public final int code;
+        /** Начало текста ответа с ошибкой (для YouTube API — причина отказа). */
+        public final String body;
         public StatusException(int code) {
+            this(code, null);
+        }
+        public StatusException(int code, String body) {
             super("HTTP " + code);
             this.code = code;
+            this.body = body;
         }
     }
 
@@ -69,7 +75,19 @@ public final class Http {
                 }
             }
             int code = c.getResponseCode();
-            if (code < 200 || code >= 300) throw new StatusException(code);
+            if (code < 200 || code >= 300) {
+                String err = null;
+                try (InputStream es = c.getErrorStream()) {
+                    if (es != null) {
+                        ByteArrayOutputStream eo = new ByteArrayOutputStream();
+                        byte[] eb = new byte[4096];
+                        int en;
+                        while ((en = es.read(eb)) > 0 && eo.size() < 16384) eo.write(eb, 0, en);
+                        err = new String(eo.toByteArray(), StandardCharsets.UTF_8);
+                    }
+                } catch (Exception ignored) { }
+                throw new StatusException(code, err);
+            }
             long until = System.currentTimeMillis() + DEADLINE;
             try (InputStream in = c.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream(65536);

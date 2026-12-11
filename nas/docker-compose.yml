@@ -22,6 +22,7 @@ services:
       NOTIFY_END: "true"       # сообщать, когда эфир закончился
       LIVE_BOARD_MIN: "2"      # табло «Сейчас в эфире» при 2+ эфирах (0 — выключить)
       LIVE_BOARD_PIN: "true"   # закреплять табло в чате
+      YOUTUBE_API_KEY: ""                # свой ключ YouTube API — необязательно (можно задать на веб-странице)
       KICK_CLIENT_ID: ""       # нужны, только если Kick блокирует запросы с NAS (см. README)
       KICK_CLIENT_SECRET: ""
       AUTO_UPDATE: "true"      # ставить новые версии с GitHub самому (иначе — /update в Telegram)

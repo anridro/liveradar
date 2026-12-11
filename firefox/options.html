@@ -98,6 +98,15 @@
   </div>
   <div class="muted" id="intervalStatus"></div>
 
+  <h2>Ключ YouTube API (необязательно)</h2>
+  <div class="muted">С ключом YouTube проверяется через официальный YouTube Data API, а не по страницам — YouTube не будет ограничивать ваш IP-адрес. Ключ бесплатный: Google Cloud Console → создать проект → включить «YouTube Data API v3» → «Учётные данные» → «Создать ключ API». Бесплатно 10 000 единиц в сутки; интервал проверки YouTube подберётся сам. Ключ хранится только в этом браузере и отправляется только в Google.</div>
+  <div class="row">
+    <input id="ytKey" type="password" placeholder="AIza…" autocomplete="off" style="flex:1;min-width:220px">
+    <button id="saveYtKey" class="primary">Сохранить</button>
+    <button id="clearYtKey">Убрать ключ</button>
+  </div>
+  <div class="muted" id="ytKeyStatus"></div>
+
   <h2>Режим тишины</h2>
   <div class="muted">Каждый день в одно и то же время уведомления не приходят (например, ночью). Проверки идут, эфиры видны в окне расширения.</div>
   <div class="row">

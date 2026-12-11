@@ -81,21 +81,26 @@ public final class Checker {
         return r;
     }
 
-    @SuppressWarnings("unchecked")
     static Result checkOne(Context c, Channel ch, Result prev) {
+        return checkOne(c, ch, prev, null);
+    }
+
+    /** pre — результат, уже полученный через YouTube Data API (тогда на сайт не ходим). */
+    @SuppressWarnings("unchecked")
+    static Result checkOne(Context c, Channel ch, Result prev, Result pre) {
         if (prev == null) prev = new Result();
         try {
             boolean yt = "youtube".equals(ch.platform);
             List<String>[] feed = new List[1];
             long[] feedBad = new long[1];
-            if (yt) {
+            if (yt && pre == null) {
                 Result same = ytFeedStep(ch, prev, feed, feedBad);
                 if (same != null) return same;
                 if (feed[0] != null) Thread.sleep(400 + (long) (Math.random() * 600));
                 YtPace.pages.incrementAndGet();
             }
-            Result r = fetch(ch);
-            if (yt) {
+            Result r = pre != null ? pre : fetch(ch);
+            if (yt && pre == null) {
                 r.pageAt = System.currentTimeMillis();
                 r.feedIds = feed[0] != null ? android.text.TextUtils.join(",", feed[0]) : prev.feedIds;
                 r.feedBad = feedBad[0];
@@ -108,7 +113,8 @@ public final class Checker {
 
             if (r.live && r.videoId != null) {
                 if ("youtube".equals(ch.platform)) {
-                    if (r.videoId.equals(prev.videoId) && prev.startedAt > 0) r.startedAt = prev.startedAt;
+                    if (r.startedAt > 0) { /* время начала пришло из API */ }
+                    else if (r.videoId.equals(prev.videoId) && prev.startedAt > 0) r.startedAt = prev.startedAt;
                     else r.startedAt = YouTube.streamStart(r.videoId);
                 }
                 if (!r.videoId.equals(r.notifiedVideoId)) {
@@ -275,6 +281,39 @@ public final class Checker {
             Result p = prev.get(ch.key);
             if (ytNow || p == null || p.checkedAt == 0) yt.add(ch);
         }
+        // Свой ключ YouTube API: YouTube — через API, по страницам — только то, что API не смог
+        Map<String, Result> api = new HashMap<>();
+        boolean apiRan = false;
+        if (!allYt.isEmpty() && YtApi.active(c, start)) {
+            boolean anyNew = false;
+            for (Channel ch : allYt) { Result p = prev.get(ch.key); if (p == null || p.checkedAt == 0) anyNew = true; }
+            if (YtApi.due(c, start, manual) || anyNew) {
+                try {
+                    api = YtApi.checkAll(YtApi.key(c), allYt, prev);
+                    apiRan = true;
+                    YtApi.ok(c);
+                } catch (YtApi.Fatal f) {
+                    YtApi.failed(c, start, f);
+                } catch (Throwable e) {
+                    YtApi.failed(c, start, new YtApi.Fatal("net", Util.errorText(e)));
+                }
+                YtApi.scheduled(c, start, allYt.size());
+            }
+            if (YtApi.active(c, start)) {
+                // API работает: по страницам — только каналы, которые он не смог, и новые (если API не запускали)
+                List<Channel> rest = new ArrayList<>();
+                for (Channel ch : allYt) {
+                    Result p = prev.get(ch.key);
+                    if (apiRan ? !api.containsKey(ch.key) : (p == null || p.checkedAt == 0)) rest.add(ch);
+                }
+                yt = rest;
+                ytNow = false;   // темп «по страницам» не трогаем
+            }
+        }
+        for (Channel ch : allYt) {
+            Result pre = api.get(ch.key);
+            if (pre != null) fresh.put(ch.key, checkOne(c, ch, prev.get(ch.key), pre));
+        }
         int period = YtPace.period(c, allYt.size());
         YtPace.resetStats();
         int row = 0;
@@ -291,7 +330,7 @@ public final class Checker {
             else if (r.error == null) row = 0;
             fresh.put(ch.key, r);
         }
-        if (ytNow) YtPace.afterRound(c, allYt.size(), start);
+        if (ytNow && !yt.isEmpty()) YtPace.afterRound(c, allYt.size(), start);
         for (int i = 0; i < other.size(); i++) {
             try {
                 fresh.put(other.get(i).key, fut.get(i).get(90, TimeUnit.SECONDS));
