@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'android/**'
+      - 'CHANGELOG.md'
   workflow_dispatch:
 
 permissions:
@@ -51,16 +52,28 @@ jobs:
           name: LiveRadar-${{ steps.v.outputs.name }}
           path: android/dist/*.apk
 
+      - name: Описание выпуска из CHANGELOG.md
+        env:
+          V: ${{ steps.v.outputs.name }}
+        run: |
+          # раздел «## <версия> — …» из CHANGELOG.md (до следующего «## »)
+          awk -v v="$V" 'index($0, "## " v " ") == 1 { f = 1; next } f && /^## / { exit } f' CHANGELOG.md > notes.md || true
+          {
+            if [ -s notes.md ]; then echo "## Что нового"; cat notes.md; echo; fi
+            echo "---"
+            echo "**LiveRadar-Lite-$V.apk** — обычная версия."
+            echo "**LiveRadar-BIG-$V.apk** — со встроенным обходом блокировок ByeDPI (если YouTube замедлен провайдером)."
+            echo
+            echo "Скачайте нужный файл ниже (раздел Assets) и откройте его на телефоне."
+            echo "Инструкция: https://github.com/anridro/liveradar/tree/main/android · Все изменения: https://github.com/anridro/liveradar/blob/main/CHANGELOG.md"
+          } > release-body.md
+          cat release-body.md
+
       - name: Выпуск на странице Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v${{ steps.v.outputs.name }}
-          name: LiveRadar для Android ${{ steps.v.outputs.name }}
+          name: LiveRadar ${{ steps.v.outputs.name }} для Android
           make_latest: true
           files: android/dist/*.apk
-          body: |
-            **LiveRadar-Lite-${{ steps.v.outputs.name }}.apk** — обычная версия.
-            **LiveRadar-BIG-${{ steps.v.outputs.name }}.apk** — со встроенным обходом блокировок ByeDPI (если YouTube замедлен провайдером).
-
-            Скачайте нужный файл ниже (раздел Assets) и откройте его на телефоне.
-            Инструкция: https://github.com/anridro/liveradar/tree/main/android
+          body_path: release-body.md
