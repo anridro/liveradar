@@ -253,7 +253,10 @@ public final class YouTube {
     }
 
     public static Result check(Channel ch) throws IOException {
-        return parse(Http.get(ch.url, headers()));
+        String html = Http.get(ch.url, headers());
+        Result r = parse(html);
+        r.upcoming = YtPace.hasUpcoming(html);
+        return r;
     }
 
     /** Время начала эфира со страницы просмотра. */

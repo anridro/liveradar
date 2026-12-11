@@ -512,6 +512,10 @@ public class MainActivity extends Activity {
         else if (Checker.isRunning()) st.append("Проверяю… · ");
         st.append("В эфире: ").append(liveCount).append(" из ").append(channels.size())
                 .append(" · каждые ").append(intervalLabel(Store.interval(this)));
+        int ytN = 0;
+        for (Channel ch : channels) if ("youtube".equals(ch.platform)) ytN++;
+        String ytPace = YtPace.text(this, ytN);
+        if (!ytPace.isEmpty()) st.append(" · ").append(ytPace);
         if (last > 0) st.append(" · ").append(Util.hhmm(last));
         if (Bypass.lastUsed(this)) st.append(" · обход блокировок");
         status.setText(st);

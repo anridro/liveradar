@@ -258,9 +258,100 @@
     throw new Error('неизвестная платформа');
   }
 
+
+  // ---------- YouTube: безопасный темп запросов ----------
+  // YouTube ограничивает адрес, с которого идут сотни запросов в час (HTTP 403/429, капча).
+  // Поэтому: 1) интервал YouTube не меньше безопасного для числа каналов; 2) после отказов
+  // интервал удваивается (до ×8) и плавно возвращается; 3) запросы растянуты по времени;
+  // 4) сначала читается лёгкая RSS-лента канала, а тяжёлая страница — только когда нужно.
+  const YT_MAX_LEVEL = 3;
+  const YT_FULL_EVERY_MS = 30 * 60000;   // страницу канала всё равно открываем не реже раза в 30 мин
+  const YT_FEED_RETRY_MS = 6 * 3600000;  // лента не открылась — 6 ч обходимся без неё
+
+  function ytSafeMinutes(n) { return n <= 20 ? 5 : n <= 40 ? 10 : n <= 80 ? 15 : 20; }
+
+  function ytPeriod(pace, n, userMinutes) {
+    const level = Math.max(0, Math.min(YT_MAX_LEVEL, (pace && pace.level) || 0));
+    return Math.max(Number(userMinutes) || 5, ytSafeMinutes(n)) * Math.pow(2, level);
+  }
+
+  // Пора ли проверять YouTube в этот раз. Ручная проверка — сразу, если YouTube сейчас не ограничивает.
+  function ytDue(pace, now, manual) {
+    const p = pace || {};
+    if (!p.nextAt || now >= p.nextAt) return true;
+    return !!manual && !(p.level > 0);
+  }
+
+  // Итог круга: stats = { pages, feeds, blocks, skipped }.
+  function ytAfterRound(pace, n, userMinutes, now, stats) {
+    const p = pace || {};
+    let level = p.level || 0;
+    const blocked = stats.skipped > 0 || (stats.blocks >= 2 && stats.blocks * 5 >= Math.max(1, stats.pages + stats.feeds));
+    if (blocked) level = Math.min(YT_MAX_LEVEL, level + 1);
+    else if (level > 0 && !stats.blocks && stats.pages + stats.feeds > 0) level--;
+    const next = { level, lastBlockAt: blocked ? now : (p.lastBlockAt || 0), last: { ...stats, at: now } };
+    next.period = ytPeriod(next, n, userMinutes);
+    next.nextAt = now + next.period * 60000 - 45000;   // небольшой запас, чтобы не пропустить «свой» запуск
+    next.changed = level !== (p.level || 0) ? (level > (p.level || 0) ? 'slower' : 'faster') : '';
+    return next;
+  }
+
+  // Пауза перед запросом к YouTube: проверка растягивается примерно на половину интервала.
+  function ytGap(n, periodMin, maxMs) {
+    const ms = (periodMin * 60000 * 0.5) / Math.max(1, n);
+    const base = Math.max(1200, Math.min(maxMs || 20000, ms));
+    return Math.round(base * (0.7 + Math.random() * 0.6));
+  }
+
+  function ytChannelId(ch, prev) {
+    if (prev && prev.channelId) return prev.channelId;
+    const m = String((ch && (ch.key || ch.url)) || '').match(/UC[\w-]{22}/);
+    return m ? m[0] : null;
+  }
+
+  function ytFeedUrl(channelId) { return 'https://www.youtube.com/feeds/videos.xml?channel_id=' + channelId; }
+
+  function parseYtFeed(xml) {
+    const ids = [];
+    const re = /<yt:videoId>([\w-]{11})<\/yt:videoId>/g;
+    let m;
+    while ((m = re.exec(String(xml || ''))) && ids.length < 15) ids.push(m[1]);
+    return ids;
+  }
+
+  function ytFeedUsable(prev, now) { return !(prev && prev.feedBad && now - prev.feedBad < YT_FEED_RETRY_MS); }
+
+  // Нужно ли открывать страницу канала или хватит ленты: страница нужна, если канал был в эфире,
+  // у него есть запланированная трансляция, в ленте появилось новое видео или страница давно не открывалась.
+  function ytNeedPage(prev, feedIds, now) {
+    if (!prev || !prev.checkedAt || prev.live || prev.upcoming || prev.error) return true;
+    if (!prev.pageAt || now - prev.pageAt >= YT_FULL_EVERY_MS) return true;
+    if (!feedIds || !feedIds.length) return true;
+    const old = prev.feedIds || [];
+    return feedIds.slice(0, 5).some((id) => !old.includes(id));
+  }
+
+  // Есть ли на странице трансляций запланированный эфир (тогда ленте не доверяем — проверяем страницу).
+  function ytHasUpcoming(html) { return /"upcomingEventData"|_UPCOMING"|"UPCOMING"/.test(String(html || '')); }
+
+  // Короткое описание темпа для окна и отчёта: «YouTube: раз в 15 мин (безопасный темп для 49 каналов)».
+  function ytPaceText(pace, n, userMinutes) {
+    if (!n) return '';
+    const p = pace || {};
+    const per = ytPeriod(p, n, userMinutes);
+    let t = 'YouTube: раз в ' + per + ' мин';
+    if (p.level > 0) t += ' (замедлено ×' + Math.pow(2, p.level) + ': YouTube ограничивал запросы)';
+    else if (per > (Number(userMinutes) || 5)) t += ' (безопасный темп для ' + n + ' каналов)';
+    return t;
+  }
+
+  const isYtBlock = (msg) => /HTTP (403|429)|ytInitialData|капч/i.test(String(msg || ''));
+
   const api = {
     PLATFORM_NAMES, parsePlatformInput, platformOf, checkPlatform, checkTwitch, checkKick,
     parseTwitchGql, parseTwitchPage, parseKickV2, parseKickOfficial, parseKickTime,
+    ytSafeMinutes, ytPeriod, ytDue, ytAfterRound, ytGap, ytChannelId, ytFeedUrl, parseYtFeed, ytFeedUsable,
+    ytNeedPage, ytHasUpcoming, isYtBlock, ytPaceText,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Platforms = api;

@@ -141,6 +141,14 @@ public final class Diag {
             sb.append("С ошибкой (").append(p).append("): ").append(errPlat.get(p)).append(", например: ").append(errText.get(p)).append('\n');
         }
         sb.append("Интервал: ").append(Store.interval(c)).append(" мин; состояние: ").append(Store.checkState(c)).append('\n');
+        int ytN = 0;
+        for (Channel ch : Store.channels(c)) if ("youtube".equals(ch.platform)) ytN++;
+        if (ytN > 0) {
+            String t = YtPace.text(c, ytN);
+            sb.append(t.isEmpty() ? "YouTube: раз в " + YtPace.period(c, ytN) + " мин" : t);
+            if (!YtPace.lastRound(c).isEmpty()) sb.append("; последний круг: ").append(YtPace.lastRound(c));
+            sb.append('\n');
+        }
         sb.append("Режим тишины: ").append(Store.quietOn(c) ? Store.hm(Store.quietFrom(c)) + "–" + Store.hm(Store.quietTo(c))
                 + (Store.inQuiet(c) ? " (сейчас тишина)" : "") : "выключен").append('\n');
         long last = Store.lastCheck(c);

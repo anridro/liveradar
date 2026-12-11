@@ -176,6 +176,7 @@ function render() {
   let sum = [];
   if (S.lastCheckAt) sum.push(`Последняя проверка: ${fmtTime(S.lastCheckAt)}`);
   if (S.nextCheckAt) sum.push(`следующая: ${fmtTime(S.nextCheckAt)}`);
+  if (S.ytPace) sum.push(S.ytPace);
   sum.push(S.telegram.configured
     ? (S.telegram.chats ? `Telegram: подключён (${S.telegram.chats} чат.)` : 'Telegram: не задан TELEGRAM_CHAT_ID')
     : 'Telegram: не задан TELEGRAM_BOT_TOKEN');

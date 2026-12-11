@@ -114,6 +114,7 @@
     L.push('Каналов: ' + state.channels.length + ' ' + JSON.stringify(by));
     for (const p in err) L.push(`С ошибкой (${p}): ${err[p].length}, например: ${err[p][0]}`);
     L.push(`Интервал: ${state.pollMinutes} мин; состояние: ${stateText(x)}`);
+    if (state.ytPaceText) L.push(state.ytPaceText);
     L.push('Режим тишины: ' + (x.quiet.on ? `${x.quiet.from}–${x.quiet.to}` + (x.quietNow ? ' (сейчас тишина)' : '') : 'выключен'));
     L.push('Последняя проверка: ' + (x.lastCheck ? new Date(x.lastCheck).toLocaleString('ru-RU') : 'не было'));
     L.push('', '— Доступность площадок');

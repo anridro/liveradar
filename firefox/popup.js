@@ -16,7 +16,7 @@ async function render() {
   const live = channels.filter((c) => lastResults[c.key]?.live).length;
   const cs = checkStateText(state);
   $('#status').textContent = (cs ? cs + ' · ' : '') +
-    `В эфире: ${live} из ${channels.length} · проверка каждые ${pollMinutes} мин. ✕ на эфире скрывает его до конца трансляции; удалить канал — в настройках.`;
+    `В эфире: ${live} из ${channels.length} · проверка каждые ${pollMinutes} мин.${state.ytPaceText && !state.ytPaceText.startsWith('YouTube: раз в ' + pollMinutes + ' мин') ? ' ' + state.ytPaceText + '.' : ''} ✕ на эфире скрывает его до конца трансляции; удалить канал — в настройках.`;
   if (!(await hasHostAccess())) {
     $('#status').textContent = '⚠️ Нет доступа к сайтам — откройте «Настройки» и нажмите «Разрешить доступ».';
   }

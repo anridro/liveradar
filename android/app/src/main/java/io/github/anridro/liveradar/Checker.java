@@ -51,10 +51,55 @@ public final class Checker {
         return r;
     }
 
+    static Result copy(Result r) { return Result.fromJson(r.toJson()); }
+
+    /**
+     * YouTube: сначала лёгкая RSS-лента; если по ней ничего не изменилось — прежний статус без запроса страницы
+     * (возвращается копия prev с viaFeed = true). Иначе null и заполненные feed/feedBad для страницы.
+     */
+    static Result ytFeedStep(Channel ch, Result prev, List<String>[] feedOut, long[] feedBadOut) throws java.io.IOException {
+        long now = System.currentTimeMillis();
+        String cid = YtPace.channelId(ch, prev);
+        feedBadOut[0] = prev.feedBad;
+        if (cid != null && YtPace.feedUsable(prev, now)) {
+            try {
+                feedOut[0] = YtPace.parseFeed(Http.get(YtPace.feedUrl(cid), YouTube.headers()));
+                feedBadOut[0] = 0;
+                YtPace.feeds.incrementAndGet();
+            } catch (java.io.IOException e) {
+                if (YtPace.isBlock(e)) throw e;
+                feedBadOut[0] = now;   // у некоторых каналов ленты нет — тогда обходимся страницей
+            }
+        }
+        if (YtPace.needPage(prev, feedOut[0], now)) return null;
+        Result r = copy(prev);
+        r.feedIds = android.text.TextUtils.join(",", feedOut[0]);
+        r.feedBad = feedBadOut[0];
+        r.checkedAt = now;
+        r.error = null;
+        r.viaFeed = true;
+        return r;
+    }
+
+    @SuppressWarnings("unchecked")
     static Result checkOne(Context c, Channel ch, Result prev) {
         if (prev == null) prev = new Result();
         try {
+            boolean yt = "youtube".equals(ch.platform);
+            List<String>[] feed = new List[1];
+            long[] feedBad = new long[1];
+            if (yt) {
+                Result same = ytFeedStep(ch, prev, feed, feedBad);
+                if (same != null) return same;
+                if (feed[0] != null) Thread.sleep(400 + (long) (Math.random() * 600));
+                YtPace.pages.incrementAndGet();
+            }
             Result r = fetch(ch);
+            if (yt) {
+                r.pageAt = System.currentTimeMillis();
+                r.feedIds = feed[0] != null ? android.text.TextUtils.join(",", feed[0]) : prev.feedIds;
+                r.feedBad = feedBad[0];
+            }
             if (!r.live) r.url = null;
             r.notifiedVideoId = prev.notifiedVideoId;
             r.checkedAt = System.currentTimeMillis();
@@ -76,6 +121,13 @@ public final class Checker {
             if (r.live) Avatars.load(c, r.avatar); // для виджета
             return r;
         } catch (Throwable e) {
+            if ("youtube".equals(ch.platform) && YtPace.isBlock(e)) {
+                // YouTube ограничил запросы: статус прежний, чтобы не было ложных «завершил эфир»
+                Result r = copy(prev);
+                r.error = "YouTube временно ограничил запросы (" + Util.errorText(e) + "), статус с прошлой проверки";
+                r.checkedAt = System.currentTimeMillis();
+                return r;
+            }
             return errorResult(ch, prev, e);
         }
     }
@@ -167,7 +219,7 @@ public final class Checker {
                     List<Channel> todo = new ArrayList<>();
                     for (Channel ch : channels) if (!extras.contains(ch.key)) todo.add(ch);
                     channels = todo;
-                    fresh = runAll(c, channels, prev);
+                    fresh = runAll(c, channels, prev, manual);
                     // Сетевые ошибки напрямую — возможно, блокировка: включаем обход и проверяем их снова.
                     List<Channel> failed = new ArrayList<>();
                     for (Channel ch : channels) {
@@ -175,7 +227,7 @@ public final class Checker {
                         if (r != null && r.netError) failed.add(ch);
                     }
                     if (!failed.isEmpty() && !bypass.isActive() && bypass.tryRecover()) {
-                        fresh.putAll(runAll(c, failed, prev));
+                        fresh.putAll(runAll(c, failed, prev, true));
                     }
                 }
                 synchronized (Store.LOCK) {
@@ -205,19 +257,47 @@ public final class Checker {
         }
     }
 
-    static Map<String, Result> runAll(final Context c, List<Channel> channels, final Map<String, Result> prev) {
+    static Map<String, Result> runAll(final Context c, List<Channel> channels, final Map<String, Result> prev, boolean manual) {
+        // Twitch и Kick — параллельно, YouTube — по одному с паузой и в безопасном темпе (YtPace)
+        List<Channel> other = new ArrayList<>(), allYt = new ArrayList<>();
+        for (Channel ch : channels) ("youtube".equals(ch.platform) ? allYt : other).add(ch);
         ExecutorService pool = Executors.newFixedThreadPool(3);
         List<Future<Result>> fut = new ArrayList<>();
-        for (final Channel ch : channels) {
+        for (final Channel ch : other) {
             fut.add(pool.submit((Callable<Result>) () -> checkOne(c, ch, prev.get(ch.key))));
         }
         Map<String, Result> fresh = new HashMap<>();
-        for (int i = 0; i < channels.size(); i++) {
+        long start = System.currentTimeMillis();
+        boolean ytNow = !allYt.isEmpty() && YtPace.due(c, start, manual);
+        List<Channel> yt = new ArrayList<>();
+        // новые каналы (ещё ни разу не проверены) — сразу, остальные YouTube — когда подойдёт их время
+        for (Channel ch : allYt) {
+            Result p = prev.get(ch.key);
+            if (ytNow || p == null || p.checkedAt == 0) yt.add(ch);
+        }
+        int period = YtPace.period(c, allYt.size());
+        YtPace.resetStats();
+        int row = 0;
+        for (int i = 0; i < yt.size(); i++) {
+            if (row >= 3) { YtPace.skipped.addAndGet(yt.size() - i); break; }   // остальные — с прежним статусом
+            if (i > 0) {
+                try {
+                    Thread.sleep(manual ? 800 + (long) (Math.random() * 700) : YtPace.gap(yt.size(), period, 3000));
+                } catch (InterruptedException e) { break; }
+            }
+            Channel ch = yt.get(i);
+            Result r = checkOne(c, ch, prev.get(ch.key));
+            if (YtPace.isBlockText(r.error)) { row++; YtPace.blocks.incrementAndGet(); }
+            else if (r.error == null) row = 0;
+            fresh.put(ch.key, r);
+        }
+        if (ytNow) YtPace.afterRound(c, allYt.size(), start);
+        for (int i = 0; i < other.size(); i++) {
             try {
-                fresh.put(channels.get(i).key, fut.get(i).get(90, TimeUnit.SECONDS));
+                fresh.put(other.get(i).key, fut.get(i).get(90, TimeUnit.SECONDS));
             } catch (Throwable e) {
-                Result r = prev.get(channels.get(i).key);
-                if (r != null) fresh.put(channels.get(i).key, r);
+                Result r = prev.get(other.get(i).key);
+                if (r != null) fresh.put(other.get(i).key, r);
             }
         }
         pool.shutdownNow();

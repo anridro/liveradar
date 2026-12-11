@@ -13,7 +13,7 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
-const APP_VERSION = '1.7.3';
+const APP_VERSION = '1.8.0';
 // Файлы программы, которые скачивает автообновление (новая версия может дополнить список).
 const UPDATE_FILES = ['server.js', 'platforms.js', 'index.html'];
 const UPDATE_SOURCE = (process.env.LIVERADAR_SOURCE || 'https://raw.githubusercontent.com/anridro/liveradar/main/nas/app').replace(/\/$/, '');
@@ -501,13 +501,39 @@ async function getKickToken() {
 }
 
 // ---------- Проверка ----------
+// YouTube: сначала лёгкая RSS-лента, страница канала — только если она нужна (см. Platforms.ytNeedPage).
+async function checkYouTube(ch, prev) {
+  const now = Date.now();
+  const cid = Platforms.ytChannelId(ch, prev);
+  let feedIds = null, feedBad = prev.feedBad || 0;
+  if (cid && Platforms.ytFeedUsable(prev, now)) {
+    try {
+      feedIds = Platforms.parseYtFeed(await fetchText(Platforms.ytFeedUrl(cid)));
+      feedBad = 0;
+      ytStats.feeds++;
+    } catch (e) {
+      if (Platforms.isYtBlock(e.message)) throw e;
+      feedBad = now;   // у некоторых каналов ленты нет — тогда обходимся страницей
+    }
+  }
+  if (!Platforms.ytNeedPage(prev, feedIds, now)) {
+    return { ...prev, feedIds, feedBad, checkedAt: now, viaFeed: true, error: null };
+  }
+  if (feedIds) await sleep(400 + Math.random() * 600);
+  ytStats.pages++;
+  const html = await fetchText(ch.url + '/streams');
+  const parsed = parseChannelPage(html);
+  return { ...parsed, upcoming: Platforms.ytHasUpcoming(html), pageAt: now, feedIds: feedIds || prev.feedIds || null, feedBad };
+}
+
 async function checkChannel(ch, prev) {
   try {
     const platform = Platforms.platformOf(ch);
     let r;
     if (platform === 'youtube') {
-      const parsed = parseChannelPage(await fetchText(ch.url + '/streams'));
-      r = { ...parsed, platform, url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null };
+      const y = await checkYouTube(ch, prev);
+      if (y.viaFeed) return y;   // по ленте ничего нового — статус прежний, страницу не открывали
+      r = { ...y, platform, url: y.videoId ? `https://www.youtube.com/watch?v=${y.videoId}` : null };
     } else {
       r = await Platforms.checkPlatform(ch, {
         fetch,
@@ -546,32 +572,53 @@ async function checkChannel(ch, prev) {
 }
 
 // YouTube ограничивает частые запросы с одного адреса (HTTP 403/429 или страница проверки вместо канала).
-// Поэтому каналы YouTube проверяются не больше чем по 2 с паузой, а после 3 таких отказов подряд
-// остальные каналы YouTube в этой проверке пропускаются: у них остаётся прежний статус, без ложных ошибок.
-const YT_CONCURRENCY = 2;
-const isYtBlock = (e) => /HTTP (403|429)|ytInitialData/.test(e || '');
+// Поэтому YouTube проверяется в безопасном темпе (Platforms.ytPeriod): не чаще, чем позволяет число каналов,
+// по одному каналу с паузой, а после отказов — реже, пока YouTube снова не начнёт отвечать.
+// После 3 отказов подряд остальные каналы YouTube в этом круге пропускаются: у них остаётся прежний статус.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ytStats = { pages: 0, feeds: 0, blocks: 0, skipped: 0 };
+let forceYt = false;   // ручная проверка: YouTube проверяем сразу, если он сейчас не ограничивает
+
+function ytPaceText() {
+  const n = state.channels.filter((c) => Platforms.platformOf(c) === 'youtube').length;
+  if (!n) return '';
+  const p = state.ytPace || {};
+  const per = Platforms.ytPeriod(p, n, state.pollMinutes);
+  let t = `YouTube: раз в ${per} мин`;
+  if (p.level > 0) t += ` (замедлено ×${2 ** p.level}: YouTube ограничивал запросы)`;
+  else if (per > state.pollMinutes) t += ` (безопасный темп для ${n} каналов)`;
+  if (p.nextAt > Date.now()) t += `, следующая в ${formatTime(p.nextAt)}`;
+  return t;
+}
 
 async function doCheckAll() {
   const extras = duplicateExtras();   // повторы одного канала не проверяем: лишние запросы и двойные уведомления
   const channels = state.channels.filter((c) => !extras.has(c.key));
-  const yt = channels.filter((c) => Platforms.platformOf(c) === 'youtube');
+  const allYt = channels.filter((c) => Platforms.platformOf(c) === 'youtube');
   const other = channels.filter((c) => Platforms.platformOf(c) !== 'youtube');
-  let ytBlocks = 0, ytSkipped = 0;
+  const start = Date.now();
+  const manual = forceYt; forceYt = false;
+  const ytNow = allYt.length > 0 && Platforms.ytDue(state.ytPace, start, manual);
+  // новые каналы (ещё ни разу не проверены) проверяем сразу, остальные — в безопасном темпе
+  const yt = ytNow ? allYt : allYt.filter((c) => !state.results[c.key]?.checkedAt);
+  const period = Platforms.ytPeriod(state.ytPace, allYt.length, state.pollMinutes);
+  ytStats = { pages: 0, feeds: 0, blocks: 0, skipped: 0 };
+  let ytRow = 0;
   const runList = (list, n, isYt) => {
     let i = 0;
     const worker = async () => {
       while (i < list.length) {
         const ch = list[i++];
         const was = state.results[ch.key] || {};
-        if (isYt && ytBlocks >= 3) { ytSkipped++; continue; }
-        if (isYt) await sleep(300 + Math.random() * 700);
+        if (isYt && ytRow >= 3) { ytStats.skipped++; continue; }
+        // ручная проверка — короткие паузы, по расписанию — растягиваем на половину интервала
+        if (isYt && i > 1) await sleep(manual ? 1200 + Math.random() * 800 : Platforms.ytGap(list.length, period, 20000));
         const r = await checkChannel(ch, was);
         if (isYt) {
-          if (isYtBlock(r.error)) {
-            ytBlocks++;
+          if (Platforms.isYtBlock(r.error)) {
+            ytRow++; ytStats.blocks++;
             r.error = 'YouTube временно ограничил запросы с этого адреса (' + r.error.replace(/ \(страница согласия или капча\?\)/, '') + '), статус с прошлой проверки';
-          } else if (!r.error) ytBlocks = 0;
+          } else if (!r.error) ytRow = 0;
         }
         // Канал могли удалить во время проверки.
         if (state.channels.some((c) => c.key === ch.key)) state.results[ch.key] = r;
@@ -581,10 +628,15 @@ async function doCheckAll() {
     };
     return Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
   };
-  await Promise.all([runList(other, CHECK_CONCURRENCY, false), runList(yt, YT_CONCURRENCY, true)]);
-  if (ytSkipped) {
-    diag('проверка youtube', `YouTube ограничил запросы: пропущено каналов ${ytSkipped}, проверю их в следующий раз`);
-    log(`YouTube ограничил запросы: пропущено ${ytSkipped} каналов`);
+  await Promise.all([runList(other, CHECK_CONCURRENCY, false), runList(yt, 1, true)]);
+  if (ytNow) {
+    const before = (state.ytPace && state.ytPace.level) || 0;
+    state.ytPace = Platforms.ytAfterRound(state.ytPace, allYt.length, state.pollMinutes, start, ytStats);
+    if (ytStats.skipped) log(`YouTube ограничил запросы: пропущено ${ytStats.skipped} каналов`);
+    if (state.ytPace.level > before) {
+      diag('проверка youtube', `YouTube ограничил запросы — проверяю YouTube реже: раз в ${state.ytPace.period} мин`);
+      log(`YouTube: замедляю проверки до раза в ${state.ytPace.period} мин`);
+    } else if (state.ytPace.level < before) log(`YouTube снова отвечает: проверка раз в ${state.ytPace.period} мин`);
   }
   state.lastCheckAt = Date.now();
   pruneDismissed();
@@ -656,7 +708,8 @@ async function updateBoards(force = false) {
 }
 
 let checkPromise = null, rerun = false;
-function checkAll() {
+function checkAll(manual) {
+  if (manual) forceYt = true;
   if (checkPromise) { rerun = true; return checkPromise; }
   checkPromise = (async () => {
     try { do { rerun = false; await doCheckAll(); } while (rerun); }
@@ -836,6 +889,10 @@ async function selfTest() {
   L.push('Каналов: ' + state.channels.length + ' ' + JSON.stringify(by));
   for (const p in err) L.push(`С ошибкой (${p}): ${err[p].length}, например: ${err[p][0]}`);
   L.push(`Интервал: ${state.pollMinutes} мин; состояние: ${checkStateText()}`);
+  if (ytPaceText()) {
+    const last = state.ytPace?.last;
+    L.push(ytPaceText() + (last ? `; последний круг: страниц ${last.pages}, лент ${last.feeds}, отказов ${last.blocks}, пропущено ${last.skipped}` : ''));
+  }
   L.push('Режим тишины: ' + (state.quiet?.on ? `${state.quiet.from}–${state.quiet.to}` + (inQuiet() ? ' (сейчас тишина)' : '') : 'выключен'));
   L.push('Последняя проверка: ' + (state.lastCheckAt ? new Date(state.lastCheckAt).toLocaleString('ru-RU', { timeZone: ENV.tz }) : 'не было'), '');
   L.push('— Доступность');
@@ -1063,7 +1120,7 @@ async function handleUpdate(u) {
     }
     case '/check':
       await reply(chatId, 'Проверяю…');
-      await checkAll();
+      await checkAll(true);
       return reply(chatId, listText(true));
     case '/interval': {
       if (!rest[0]) return reply(chatId, `Интервал: ${state.pollMinutes} мин. Изменить: /interval 3`);
@@ -1150,6 +1207,7 @@ const publicState = () => ({
   channels: state.channels,
   results: state.results,
   pollMinutes: state.pollMinutes,
+  ytPace: ytPaceText(),
   pausedUntil: state.pausedUntil || 0, stopped: !!state.stopped, dismissed: state.dismissed || {},
   duplicates: duplicateGroups().map((g) => g.map((c) => c.key)),
   update: state.update || {}, autoUpdate: ENV.autoUpdate, quiet: state.quiet || {}, quietNow: inQuiet(), version: APP_VERSION, repo: REPO, logCount: (state.diagLog || []).length,
@@ -1201,7 +1259,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, minutes: setPollMinutes(b.minutes) });
     }
     if (req.method === 'POST' && p === '/api/check') {
-      await checkAll();
+      await checkAll(true);
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && p === '/api/pause') {

@@ -21,6 +21,12 @@ public class Result {
     public long checkedAt;
     public String notifiedVideoId;
     public String channelId;     // YouTube: UC… — чтобы находить один канал под разными ссылками
+    // YouTube, безопасный темп (YtPace): id видео из RSS-ленты, когда открывали страницу, есть ли запланированный эфир
+    public String feedIds;
+    public long feedBad, pageAt;
+    public boolean upcoming;
+    /** Не сохраняется: в этот раз хватило ленты, страницу не открывали. */
+    public transient boolean viaFeed;
     /** Не сохраняется: ошибка была сетевой (похоже на блокировку). */
     public transient boolean netError;
 
@@ -49,6 +55,10 @@ public class Result {
             o.put("checkedAt", checkedAt);
             o.put("notifiedVideoId", notifiedVideoId);
             o.put("channelId", channelId);
+            o.put("feedIds", feedIds);
+            o.put("feedBad", feedBad);
+            o.put("pageAt", pageAt);
+            o.put("upcoming", upcoming);
         } catch (JSONException ignored) { }
         return o;
     }
@@ -75,6 +85,10 @@ public class Result {
         r.checkedAt = o.optLong("checkedAt", 0);
         r.notifiedVideoId = str(o, "notifiedVideoId");
         r.channelId = str(o, "channelId");
+        r.feedIds = str(o, "feedIds");
+        r.feedBad = o.optLong("feedBad", 0);
+        r.pageAt = o.optLong("pageAt", 0);
+        r.upcoming = o.optBoolean("upcoming");
         return r;
     }
 }

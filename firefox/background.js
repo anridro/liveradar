@@ -16,12 +16,13 @@ const DEFAULT_ICON = 'icon128.png';
 
 // ---------- Хранилище ----------
 async function getState() {
-  const s = await ext.storage.local.get(['channels', 'lastResults', 'pollMinutes']);
+  const s = await ext.storage.local.get(['channels', 'lastResults', 'pollMinutes', 'ytPace']);
   const x = await LRExtra.get();
   return {
     channels: s.channels || [],
     lastResults: s.lastResults || {},
     pollMinutes: s.pollMinutes || 5,
+    ytPaceText: Platforms.ytPaceText(s.ytPace, (s.channels || []).filter((c) => Platforms.platformOf(c) === 'youtube').length, s.pollMinutes || 5),
     pausedUntil: x.pausedUntil, stopped: x.stopped, dismissed: x.dismissed, update: x.update,
     lastCheck: x.lastCheck, quiet: x.quiet, quietNow: x.quietNow, version: x.version, browser: x.browser, repo: x.repo, logCount: x.diagLog.length,
   };
@@ -392,16 +393,47 @@ async function notifyLive(ch, r) {
 }
 
 // ---------- Проверка ----------
+// ---------- YouTube: безопасный темп (см. Platforms.ytPeriod) ----------
+// Сначала лёгкая RSS-лента канала, страница канала — только если она нужна (Platforms.ytNeedPage).
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ytStats = { pages: 0, feeds: 0, blocks: 0, skipped: 0 };
+let forceYt = false;   // ручная проверка: YouTube сразу, если он сейчас не ограничивает
+
+async function checkYouTube(ch, prev) {
+  const now = Date.now();
+  const cid = Platforms.ytChannelId(ch, prev);
+  let feedIds = null, feedBad = prev.feedBad || 0;
+  if (cid && Platforms.ytFeedUsable(prev, now)) {
+    try {
+      feedIds = Platforms.parseYtFeed(await fetchText(Platforms.ytFeedUrl(cid)));
+      feedBad = 0;
+      ytStats.feeds++;
+    } catch (e) {
+      if (Platforms.isYtBlock(e.message)) throw e;
+      feedBad = now;   // у некоторых каналов ленты нет — тогда обходимся страницей
+    }
+  }
+  if (!Platforms.ytNeedPage(prev, feedIds, now)) {
+    return { ...prev, feedIds, feedBad, checkedAt: now, viaFeed: true, error: null };
+  }
+  if (feedIds) await sleep(400 + Math.random() * 600);
+  ytStats.pages++;
+  const html = await fetchText(ch.url);
+  const parsed = parseChannelPage(html);
+  return { ...parsed, upcoming: Platforms.ytHasUpcoming(html), pageAt: now, feedIds: feedIds || prev.feedIds || null, feedBad };
+}
+
 async function checkChannel(ch, prev) {
   try {
     const platform = Platforms.platformOf(ch);
     let r;
     if (platform === 'youtube') {
-      const parsed = parseChannelPage(await fetchText(ch.url));
+      const y = await checkYouTube(ch, prev);
+      if (y.viaFeed) return y;   // по ленте ничего нового — статус прежний, страницу не открывали
       r = {
-        ...parsed,
+        ...y,
         platform,
-        url: parsed.videoId ? `https://www.youtube.com/watch?v=${parsed.videoId}` : null,
+        url: y.videoId ? `https://www.youtube.com/watch?v=${y.videoId}` : null,
       };
     } else {
       r = await Platforms.checkPlatform(ch, {
@@ -431,6 +463,10 @@ async function checkChannel(ch, prev) {
     return r;
   } catch (e) {
     const msg = e?.name === 'TimeoutError' ? 'таймаут' : (e?.message || String(e));
+    // YouTube ограничил запросы: оставляем прежний статус, чтобы не было ложных «завершил эфир»
+    if (Platforms.isYtBlock(msg) && Platforms.platformOf(ch) === 'youtube') {
+      return { ...prev, error: 'YouTube временно ограничил запросы (' + msg + '), статус с прошлой проверки', checkedAt: Date.now(), viaFeed: false };
+    }
     return {
       platform: prev.platform || Platforms.platformOf(ch),
       avatar: prev.avatar || null,
@@ -445,16 +481,47 @@ async function checkChannel(ch, prev) {
 }
 
 async function doCheckAll() {
-  const { channels, lastResults } = await getState();
+  const { channels, lastResults, pollMinutes } = await getState();
+  const store = (globalThis.browser || globalThis.chrome).storage.local;
+  const { ytPace } = await store.get('ytPace');
   const fresh = {};
+  const allYt = channels.filter((c) => Platforms.platformOf(c) === 'youtube');
+  const other = channels.filter((c) => Platforms.platformOf(c) !== 'youtube');
+  const start = Date.now();
+  const manual = forceYt; forceYt = false;
+  const ytNow = allYt.length > 0 && Platforms.ytDue(ytPace, start, manual);
+  // новые каналы (ещё ни разу не проверены) — сразу, остальные YouTube — в безопасном темпе
+  const yt = ytNow ? allYt : allYt.filter((c) => !lastResults[c.key]?.checkedAt);
+  const period = Platforms.ytPeriod(ytPace, allYt.length, pollMinutes);
+  ytStats = { pages: 0, feeds: 0, blocks: 0, skipped: 0 };
   let i = 0;
   const worker = async () => {
-    while (i < channels.length) {
-      const ch = channels[i++];
+    while (i < other.length) {
+      const ch = other[i++];
       fresh[ch.key] = await checkChannel(ch, lastResults[ch.key] || {});
     }
   };
-  await Promise.all(Array.from({ length: CHECK_CONCURRENCY }, worker));
+  // YouTube — по одному каналу с паузой; после 3 отказов подряд остальные пропускаем (статус прежний)
+  const ytWorker = async () => {
+    let row = 0;
+    for (let k = 0; k < yt.length; k++) {
+      if (row >= 3) { ytStats.skipped += yt.length - k; break; }
+      if (k) {
+        await sleep(manual ? 800 + Math.random() * 700 : Platforms.ytGap(yt.length, period, 4000));
+        (globalThis.browser || globalThis.chrome).runtime.getPlatformInfo().catch(() => {});   // не даём фоновой странице уснуть
+      }
+      const ch = yt[k];
+      const r = await checkChannel(ch, lastResults[ch.key] || {});
+      if (Platforms.isYtBlock(r.error)) { row++; ytStats.blocks++; } else if (!r.error) row = 0;
+      fresh[ch.key] = r;
+    }
+  };
+  await Promise.all([...Array.from({ length: CHECK_CONCURRENCY }, worker), ytWorker()]);
+  if (ytNow) {
+    const pace = Platforms.ytAfterRound(ytPace, allYt.length, pollMinutes, start, ytStats);
+    await store.set({ ytPace: pace });
+    if (pace.changed === 'slower') LRExtra.log('проверка youtube', `YouTube ограничил запросы — проверяю YouTube реже: раз в ${pace.period} мин`);
+  }
 
   // Сохраняем только для каналов, которые всё ещё в списке (их могли удалить во время проверки).
   await withLock(async () => {
@@ -484,7 +551,8 @@ async function updateBadge(channels, results) {
 // выполним её сразу после.
 let checkPromise = null;
 let rerun = false;
-function checkAll() {
+function checkAll(manual) {
+  if (manual) forceYt = true;
   if (checkPromise) { rerun = true; return checkPromise; }
   checkPromise = (async () => {
     try {
@@ -659,7 +727,7 @@ const handlers = {
   },
 
   async checkNow() {
-    await checkAll();
+    await checkAll(true);
     return getState();
   },
 };
