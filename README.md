@@ -1,5 +1,11 @@
 # 🔴 LiveRadar — YouTube · Twitch · Kick
 
+<p>
+  <a href="https://github.com/anridro/liveradar/releases"><img alt="Скачиваний всего" src="https://img.shields.io/github/downloads/anridro/liveradar/total?label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9&color=2ea043"></a>
+  <a href="https://github.com/anridro/liveradar/releases/latest"><img alt="Скачиваний последней версии" src="https://img.shields.io/github/downloads/anridro/liveradar/latest/total?label=%D0%BF%D0%BE%D1%81%D0%BB%D0%B5%D0%B4%D0%BD%D1%8F%D1%8F%20%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F"></a>
+  <img alt="Посещений страницы" src="https://hits.sh/github.com/anridro/liveradar.svg?label=%D0%BF%D0%BE%D1%81%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D0%B9&color=1f6feb">
+</p>
+
 Следит за прямыми эфирами на выбранных каналах **YouTube, Twitch и Kick** и сообщает, когда эфир начался.
 
 > 📥 **Как установить — пошаговая инструкция: [INSTALL.md](INSTALL.md)**
