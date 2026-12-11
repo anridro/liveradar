@@ -13,7 +13,7 @@ if (typeof fetch !== 'function' || typeof AbortSignal?.timeout !== 'function') {
 }
 
 const Platforms = require('./platforms.js');
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '2.0.0';
 // Файлы программы, которые скачивает автообновление (новая версия может дополнить список).
 const UPDATE_FILES = ['server.js', 'platforms.js', 'index.html'];
 const UPDATE_SOURCE = (process.env.LIVERADAR_SOURCE || 'https://raw.githubusercontent.com/anridro/liveradar/main/nas/app').replace(/\/$/, '');
