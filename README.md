@@ -63,15 +63,15 @@
 
 Подробно, по шагам и с частыми ошибками — в **[INSTALL.md](INSTALL.md)**.
 
-**Chrome / Edge / Яндекс / Opera:** **Code → Download ZIP** → распаковать → `chrome://extensions` →
-**Режим разработчика** → **Загрузить распакованное** → папка `extension`.
+**Chrome / Edge / Яндекс / Opera:** скачайте `LiveRadar-chrome-…zip` со [страницы выпусков](https://github.com/anridro/liveradar/releases/latest) →
+распаковать в постоянную папку → `chrome://extensions` → **Режим разработчика** → **Загрузить распакованное** → эта папка.
 
 **Android:** на странице [выпусков](https://github.com/anridro/liveradar/releases/latest) скачайте на телефон
 `LiveRadar-Lite-…apk` или `LiveRadar-BIG-…apk` и установите — подробно в [`android/README.md`](android/README.md).
 
-**Firefox:** `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** →
-`firefox/manifest.json` (до перезапуска). Насовсем — с бесплатной подписью Mozilla, см.
-[INSTALL.md](INSTALL.md#2-расширение-для-firefox).
+**Firefox:** скачайте `LiveRadar-firefox-…zip` со [страницы выпусков](https://github.com/anridro/liveradar/releases/latest) →
+`about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** → выберите zip (до перезапуска).
+Насовсем — с бесплатной подписью Mozilla, см. [INSTALL.md](INSTALL.md#2-расширение-для-firefox).
 
 ## Сервер на NAS (Docker + Telegram)
 
