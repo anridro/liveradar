@@ -1,0 +1,9 @@
+# Dependabot: автоматически предлагает обновления зависимостей.
+# У LiveRadar нет пакетных менеджеров (расширение — чистый JS без сборки),
+# поэтому обновляются только версии действий GitHub Actions.
+version: 2
+updates:
+  - package-ecosystem: "github-actions" # android.yml
+    directory: "/"
+    schedule:
+      interval: "weekly"
