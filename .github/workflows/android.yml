@@ -5,15 +5,16 @@ on:
     branches: [main]
     paths:
       - 'android/**'
-      - 'CHANGELOG.md'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -57,7 +58,11 @@ jobs:
           V: ${{ steps.v.outputs.name }}
         run: |
           # раздел «## <версия> — …» из CHANGELOG.md (до следующего «## »)
-          awk -v v="$V" 'index($0, "## " v " ") == 1 { f = 1; next } f && /^## / { exit } f' CHANGELOG.md > notes.md || true
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="$V" 'index($0, "## " v " ") == 1 { f = 1; next } f && /^## / { exit } f' CHANGELOG.md > notes.md || true
+          else
+            : > notes.md
+          fi
           {
             if [ -s notes.md ]; then echo "## Что нового"; cat notes.md; echo; fi
             echo "---"
@@ -65,7 +70,7 @@ jobs:
             echo "**LiveRadar-BIG-$V.apk** — со встроенным обходом блокировок ByeDPI (если YouTube замедлен провайдером)."
             echo
             echo "Скачайте нужный файл ниже (раздел Assets) и откройте его на телефоне."
-            echo "Инструкция: https://github.com/anridro/liveradar/tree/main/android · Все изменения: https://github.com/anridro/liveradar/blob/main/CHANGELOG.md"
+            echo "Инструкция: https://github.com/anridro/liveradar/tree/main/android"
           } > release-body.md
           cat release-body.md
 
