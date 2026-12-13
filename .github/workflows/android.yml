@@ -69,8 +69,13 @@ jobs:
             echo "**LiveRadar-Lite-$V.apk** — обычная версия."
             echo "**LiveRadar-BIG-$V.apk** — со встроенным обходом блокировок ByeDPI (если YouTube замедлен провайдером)."
             echo
-            echo "Скачайте нужный файл ниже (раздел Assets) и откройте его на телефоне."
-            echo "Инструкция: https://github.com/anridro/liveradar/tree/main/android"
+            echo "## Скачать"
+            echo "- **Android:** LiveRadar-Lite-$V.apk или LiveRadar-BIG-$V.apk."
+            echo "- **Chrome, Edge, Яндекс Браузер, Opera:** LiveRadar-$V-chrome.zip (распаковать и загрузить как расширение)."
+            echo "- **Firefox:** LiveRadar-$V-firefox.xpi (подписанное Mozilla дополнение); неподписанный ZIP — только для временной установки."
+            echo
+            echo "Браузерные архивы добавляет отдельная автоматическая сборка, поэтому сразу после публикации APK они могут отсутствовать."
+            echo "Инструкция для всех платформ: https://github.com/anridro/liveradar/blob/main/INSTALL.md"
           } > release-body.md
           cat release-body.md
 
@@ -78,7 +83,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v${{ steps.v.outputs.name }}
-          name: LiveRadar ${{ steps.v.outputs.name }} для Android
+          name: LiveRadar ${{ steps.v.outputs.name }} — Android и браузеры
           make_latest: true
           files: android/dist/*.apk
           body_path: release-body.md
