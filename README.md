@@ -17,10 +17,13 @@
 
 | Версия | Возможности | Установка |
 |---|---|---|
-| 🖥️ **NAS / Docker** | Сервер 24/7, Telegram-бот, веб-интерфейс | [Инструкция для NAS](nas/README.md) |
-| 🌐 **Браузеры** | Chrome, Edge, Яндекс Браузер, Opera, Firefox и другие | [Скачать ZIP / XPI](https://github.com/anridro/liveradar/releases/latest) · [Инструкция](INSTALL.md) |
 | 📱 **Android** | Lite / BIG, уведомления и виджет | [Скачать APK](https://github.com/anridro/liveradar/releases/latest) · [Инструкция](android/README.md) |
-| 📡 **Роутеры** | Entware / OpenWrt, Telegram-бот | [Инструкция](router/README.md) |
+| 🌐 **Браузеры** | Chrome, Edge, Яндекс Браузер, Opera, Firefox и другие | [Скачать ZIP / XPI](https://github.com/anridro/liveradar/releases/latest) · [Инструкция](INSTALL.md) |
+| 🖥️ **NAS / Docker** | Сервер 24/7, Telegram-бот, веб-интерфейс | [Инструкция для NAS](nas/README.md) |
+| 📡 **Роутеры** | Entware / OpenWrt, Telegram-бот; **тестовая версия** | [Инструкция](router/README.md) |
+
+> [!WARNING]
+> Версия LiveRadar для роутеров — тестовая сборка, пока не проверенная на реальном оборудовании. Установка и использование — на свой страх и риск.
 
 🌐 [Веб-версия без установки](https://anridro.github.io/liveradar/) — проверка эфиров, пока вкладка открыта; для YouTube нужен собственный ключ API.
 
@@ -39,9 +42,9 @@
 
 ## 📥 Скачать готовые версии
 
+- **Android:** [APK Lite и BIG](https://github.com/anridro/liveradar/releases/latest).
 - **Chromium:** файл `LiveRadar-...-chrome.zip` из [Releases](https://github.com/anridro/liveradar/releases/latest) — распакуйте и загрузите как расширение.
 - **Firefox:** подписанный Mozilla файл `LiveRadar-...-firefox.xpi` из [Releases](https://github.com/anridro/liveradar/releases/latest) — для постоянной установки.
-- **Android:** [APK Lite и BIG](https://github.com/anridro/liveradar/releases/latest).
 - **NAS и роутеры:** инструкции выше; отдельный APK или браузерное расширение не нужны.
 
 Все варианты установки: [INSTALL.md](INSTALL.md). Исходники браузерных расширений: [Chromium](extension/) · [Firefox](firefox/).
