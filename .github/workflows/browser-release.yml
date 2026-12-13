@@ -81,6 +81,12 @@ jobs:
         with:
           name: LiveRadar-browser-${{ steps.version.outputs.version }}
           path: dist/*
+      - name: Keep unsigned Firefox ZIP in Actions only when signed XPI exists
+        run: |
+          if compgen -G "dist/*-firefox.xpi" > /dev/null; then
+            rm dist/*-firefox-unsigned.zip
+            (cd dist && sha256sum *.zip *.xpi > SHA256SUMS.txt)
+          fi
       - name: Attach archives to existing matching release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,4 +106,10 @@ jobs:
           fi
           gh release view "$tag" >/dev/null
           gh release upload "$tag" dist/* --clobber
+          if compgen -G "dist/*-firefox.xpi" > /dev/null; then
+            unsigned="LiveRadar-${{ steps.version.outputs.version }}-firefox-unsigned.zip"
+            if gh release view "$tag" --json assets --jq ".assets[].name" | grep -Fxq "$unsigned"; then
+              gh release delete-asset "$tag" "$unsigned" --yes
+            fi
+          fi
           echo "Browser downloads added to release $tag"
