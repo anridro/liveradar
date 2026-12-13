@@ -13,12 +13,23 @@
 
 > 🌐 **Попробовать без установки: [anridro.github.io/liveradar](https://anridro.github.io/liveradar/)**
 
+## Скачать
+
+**Расширение для браузера** — прямые ссылки, файл начнёт скачиваться сразу:
+
+* ⬇ **[LiveRadar-chrome-2.0.0.zip](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-chrome-2.0.0.zip)** — для Chrome, Edge, Яндекс Браузера, Opera, Vivaldi, Brave и других на движке Chromium;
+* ⬇ **[LiveRadar-firefox-2.0.0.zip](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-firefox-2.0.0.zip)** — для Firefox.
+
+**Android** (приложение, а не расширение): [LiveRadar-Lite-2.0.0.apk](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-Lite-2.0.0.apk) · [LiveRadar-BIG-2.0.0.apk](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-BIG-2.0.0.apk)
+
+Прошлые версии и все файлы разом — на [странице выпусков](https://github.com/anridro/liveradar/releases). Ссылки выше привязаны к версии 2.0.0: вышла новая — берите архив с номером новой версии со страницы выпусков.
+
 Проект состоит из нескольких независимых частей — выберите нужную:
 
 | Папка | Что это | Где работает |
 |---|---|---|
-| [`extension/`](extension/) | Расширение для браузеров на движке Chromium (Google Chrome, Microsoft Edge, Яндекс Браузер, Opera, Opera GX, Vivaldi, Brave и другие) | В браузере на компьютере |
-| [`firefox/`](firefox/) | То же расширение для Mozilla Firefox (Firefox, Firefox ESR, Developer Edition, Nightly и браузеры на его основе: Waterfox, LibreWolf, Floorp, Zen) | В Firefox на компьютере |
+| [`extension/`](extension/) | Расширение для браузеров на движке Chromium (Google Chrome, Microsoft Edge, Яндекс Браузер, Opera, Opera GX, Vivaldi, Brave и другие) | В браузере на компьютере · [⬇ zip](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-chrome-2.0.0.zip) |
+| [`firefox/`](firefox/) | То же расширение для Mozilla Firefox (Firefox, Firefox ESR, Developer Edition, Nightly и браузеры на его основе: Waterfox, LibreWolf, Floorp, Zen) | В Firefox на компьютере · [⬇ zip](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-firefox-2.0.0.zip) |
 | [`nas/`](nas/) | Сервер в Docker + Telegram-бот + веб-страница | На NAS, компьютере с Windows, Raspberry Pi или Android-телефоне — уведомления на телефон ([без NAS](nas/STANDALONE.md)) |
 | [`android/`](android/) | Приложение для Android с виджетом «В эфире» и уведомлениями: **Lite** и **BIG** (со встроенным обходом блокировок ByeDPI) — [скачать APK](https://github.com/anridro/liveradar/releases/latest) | На телефоне, без NAS и компьютера |
 | [`router/`](router/) | Лёгкая версия для роутера: shell-скрипт + Telegram-бот | На роутере с Entware или OpenWrt (Keenetic, ASUS Merlin, OpenWrt) |
@@ -63,15 +74,14 @@
 
 Подробно, по шагам и с частыми ошибками — в **[INSTALL.md](INSTALL.md)**.
 
-**Chrome / Edge / Яндекс / Opera:** **Code → Download ZIP** → распаковать → `chrome://extensions` →
-**Режим разработчика** → **Загрузить распакованное** → папка `extension`.
+**Chrome / Edge / Яндекс / Opera:** скачайте ⬇ **[LiveRadar-chrome-2.0.0.zip](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-chrome-2.0.0.zip)** (прямая ссылка на файл) →
+распаковать в постоянную папку → `chrome://extensions` → **Режим разработчика** → **Загрузить распакованное** → эта папка.
 
-**Android:** на странице [выпусков](https://github.com/anridro/liveradar/releases/latest) скачайте на телефон
-`LiveRadar-Lite-…apk` или `LiveRadar-BIG-…apk` и установите — подробно в [`android/README.md`](android/README.md).
+**Android:** скачайте на телефон [LiveRadar-Lite-2.0.0.apk](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-Lite-2.0.0.apk) или [LiveRadar-BIG-2.0.0.apk](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-BIG-2.0.0.apk) и установите — подробно в [`android/README.md`](android/README.md).
 
-**Firefox:** `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** →
-`firefox/manifest.json` (до перезапуска). Насовсем — с бесплатной подписью Mozilla, см.
-[INSTALL.md](INSTALL.md#2-расширение-для-firefox).
+**Firefox:** скачайте ⬇ **[LiveRadar-firefox-2.0.0.zip](https://github.com/anridro/liveradar/releases/download/android-v2.0.0/LiveRadar-firefox-2.0.0.zip)** (прямая ссылка на файл) →
+`about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** → выберите zip (до перезапуска).
+Насовсем — с бесплатной подписью Mozilla, см. [INSTALL.md](INSTALL.md#2-расширение-для-firefox).
 
 ## Сервер на NAS (Docker + Telegram)
 
