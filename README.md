@@ -13,6 +13,15 @@
 
 > 🌐 **Попробовать без установки: [anridro.github.io/liveradar](https://anridro.github.io/liveradar/)**
 
+## 📥 Скачать готовые версии
+
+- **Chrome / Edge / Яндекс Браузер / Opera:** [архив Chrome](https://github.com/anridro/liveradar/releases/latest) — выберите файл `LiveRadar-...-chrome.zip` в Assets, распакуйте и загрузите папку как расширение.
+- **Firefox:** [архив Firefox](https://github.com/anridro/liveradar/releases/latest) — файл `LiveRadar-...-firefox-unsigned.zip` для **временной установки через about:debugging**. ZIP не подписан Mozilla и не устанавливается постоянно одним щелчком.
+- **Android:** [готовые APK Lite и BIG](https://github.com/anridro/liveradar/releases/latest).
+- **Подробная инструкция:** [INSTALL.md](INSTALL.md).
+
+Архивы браузерных расширений прикладываются к релизу автоматической сборкой, если номер версии в manifest совпадает с версией Android-релиза. Если архив ещё не появился, используйте загрузку исходников из раздела установки.
+
 Проект состоит из нескольких независимых частей — выберите нужную:
 
 | Папка | Что это | Где работает |
@@ -63,13 +72,13 @@
 
 Подробно, по шагам и с частыми ошибками — в **[INSTALL.md](INSTALL.md)**.
 
-**Chrome / Edge / Яндекс / Opera:** **Code → Download ZIP** → распаковать → `chrome://extensions` →
+**Chrome / Edge / Яндекс / Opera:** скачайте `LiveRadar-...-chrome.zip` из [Releases](https://github.com/anridro/liveradar/releases/latest), распакуйте → `chrome://extensions` →
 **Режим разработчика** → **Загрузить распакованное** → папка `extension`.
 
 **Android:** на странице [выпусков](https://github.com/anridro/liveradar/releases/latest) скачайте на телефон
 `LiveRadar-Lite-…apk` или `LiveRadar-BIG-…apk` и установите — подробно в [`android/README.md`](android/README.md).
 
-**Firefox:** `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** →
+**Firefox:** скачайте `LiveRadar-...-firefox-unsigned.zip` из [Releases](https://github.com/anridro/liveradar/releases/latest), распакуйте → `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** →
 `firefox/manifest.json` (до перезапуска). Насовсем — с бесплатной подписью Mozilla, см.
 [INSTALL.md](INSTALL.md#2-расширение-для-firefox).
 
