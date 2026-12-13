@@ -16,11 +16,11 @@
 ## 📥 Скачать готовые версии
 
 - **Chrome / Edge / Яндекс Браузер / Opera:** [архив Chrome](https://github.com/anridro/liveradar/releases/latest) — выберите файл `LiveRadar-...-chrome.zip` в Assets, распакуйте и загрузите папку как расширение.
-- **Firefox:** [архив Firefox](https://github.com/anridro/liveradar/releases/latest) — файл `LiveRadar-...-firefox-unsigned.zip` для **временной установки через about:debugging**. ZIP не подписан Mozilla и не устанавливается постоянно одним щелчком.
+- **Firefox:** [скачать из Releases](https://github.com/anridro/liveradar/releases/latest) — файл `LiveRadar-...-firefox.xpi` с подписью Mozilla устанавливается постоянно. Пока подпись не настроена или ещё не выдана, доступен `LiveRadar-...-firefox-unsigned.zip` только для временной установки через `about:debugging`.
 - **Android:** [готовые APK Lite и BIG](https://github.com/anridro/liveradar/releases/latest).
 - **Подробная инструкция:** [INSTALL.md](INSTALL.md).
 
-Архивы браузерных расширений прикладываются к релизу автоматической сборкой, если номер версии в manifest совпадает с версией Android-релиза. Если архив ещё не появился, используйте загрузку исходников из раздела установки.
+Архивы браузерных расширений прикладываются к релизу автоматической сборкой, если номер версии в manifest совпадает с версией Android-релиза. Подписанный Firefox XPI появляется только после успешной проверки Mozilla и настройки секретов `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` в GitHub Actions. Если архив ещё не появился, используйте загрузку исходников из раздела установки.
 
 Проект состоит из нескольких независимых частей — выберите нужную:
 

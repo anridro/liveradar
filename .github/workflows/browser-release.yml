@@ -56,6 +56,27 @@ jobs:
                   assert archive.testzip() is None
           PY
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+      - name: Sign Firefox add-on with Mozilla (unlisted)
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
+            echo "::notice::Set AMO_JWT_ISSUER and AMO_JWT_SECRET repository secrets to publish a signed Firefox XPI."
+            exit 0
+          fi
+          npm install --global web-ext@8
+          mkdir -p signed
+          web-ext sign --source-dir firefox --artifacts-dir signed --channel unlisted --approval-timeout 900000
+          mapfile -t xpis < <(find signed -maxdepth 1 -type f -name '*.xpi')
+          if [ "${#xpis[@]}" -ne 1 ]; then
+            echo "::error::Mozilla signing did not produce exactly one XPI"
+            exit 1
+          fi
+          cp "${xpis[0]}" "dist/LiveRadar-${{ steps.version.outputs.version }}-firefox.xpi"
+          (cd dist && sha256sum LiveRadar-*-firefox.xpi >> SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: LiveRadar-browser-${{ steps.version.outputs.version }}
