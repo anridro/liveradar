@@ -13,25 +13,38 @@
 
 > 🌐 **Попробовать без установки: [anridro.github.io/liveradar](https://anridro.github.io/liveradar/)**
 
+## Выберите свою версию
+
+| Версия | Возможности | Установка |
+|---|---|---|
+| 🖥️ **NAS / Docker** | Сервер 24/7, Telegram-бот, веб-интерфейс | [Инструкция для NAS](nas/README.md) |
+| 🌐 **Браузеры** | Chrome, Edge, Яндекс Браузер, Opera, Firefox и другие | [Скачать ZIP / XPI](https://github.com/anridro/liveradar/releases/latest) · [Инструкция](INSTALL.md) |
+| 📱 **Android** | Lite / BIG, уведомления и виджет | [Скачать APK](https://github.com/anridro/liveradar/releases/latest) · [Инструкция](android/README.md) |
+| 📡 **Роутеры** | Entware / OpenWrt, Telegram-бот | [Инструкция](router/README.md) |
+
+🌐 [Веб-версия без установки](https://anridro.github.io/liveradar/) — проверка эфиров, пока вкладка открыта; для YouTube нужен собственный ключ API.
+
+## 🖥️ LiveRadar для NAS — сервер 24/7
+
+Следите за эфирами YouTube, Twitch и Kick независимо от открытого браузера. Сервер отправляет уведомления в Telegram с превью и кнопкой «Смотреть», поддерживает управление каналами через бота и веб-интерфейс.
+
+| Устройство | Инструкция |
+|---|---|
+| **TerraMaster** | [Установка на TOS](nas/terramaster/README.md) |
+| **Synology** | [Установка на DSM](nas/synology/README.md) |
+| **Другой NAS с Docker** | [Универсальная инструкция](nas/README.md) |
+| **Без NAS** | [Windows, Raspberry Pi, Android](nas/STANDALONE.md) |
+
+Для TerraMaster и Synology предусмотрены варианты установки одной вставкой настроек с автоматической загрузкой программы с GitHub.
+
 ## 📥 Скачать готовые версии
 
-- **Chrome / Edge / Яндекс Браузер / Opera:** [архив Chrome](https://github.com/anridro/liveradar/releases/latest) — выберите файл `LiveRadar-...-chrome.zip` в Assets, распакуйте и загрузите папку как расширение.
-- **Firefox:** [скачать из Releases](https://github.com/anridro/liveradar/releases/latest) — файл `LiveRadar-...-firefox.xpi` с подписью Mozilla устанавливается постоянно. Пока подпись не настроена или ещё не выдана, доступен `LiveRadar-...-firefox-unsigned.zip` только для временной установки через `about:debugging`.
-- **Android:** [готовые APK Lite и BIG](https://github.com/anridro/liveradar/releases/latest).
-- **Подробная инструкция:** [INSTALL.md](INSTALL.md).
+- **Chromium:** файл `LiveRadar-...-chrome.zip` из [Releases](https://github.com/anridro/liveradar/releases/latest) — распакуйте и загрузите как расширение.
+- **Firefox:** подписанный Mozilla файл `LiveRadar-...-firefox.xpi` из [Releases](https://github.com/anridro/liveradar/releases/latest) — для постоянной установки.
+- **Android:** [APK Lite и BIG](https://github.com/anridro/liveradar/releases/latest).
+- **NAS и роутеры:** инструкции выше; отдельный APK или браузерное расширение не нужны.
 
-Архивы браузерных расширений прикладываются к релизу автоматической сборкой, если номер версии в manifest совпадает с версией Android-релиза. Подписанный Firefox XPI появляется только после успешной проверки Mozilla и настройки секретов `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` в GitHub Actions. Если архив ещё не появился, используйте загрузку исходников из раздела установки.
-
-Проект состоит из нескольких независимых частей — выберите нужную:
-
-| Папка | Что это | Где работает |
-|---|---|---|
-| [`extension/`](extension/) | Расширение для браузеров на движке Chromium (Google Chrome, Microsoft Edge, Яндекс Браузер, Opera, Opera GX, Vivaldi, Brave и другие) | В браузере на компьютере |
-| [`firefox/`](firefox/) | То же расширение для Mozilla Firefox (Firefox, Firefox ESR, Developer Edition, Nightly и браузеры на его основе: Waterfox, LibreWolf, Floorp, Zen) | В Firefox на компьютере |
-| [`nas/`](nas/) | Сервер в Docker + Telegram-бот + веб-страница | На NAS, компьютере с Windows, Raspberry Pi или Android-телефоне — уведомления на телефон ([без NAS](nas/STANDALONE.md)) |
-| [`android/`](android/) | Приложение для Android с виджетом «В эфире» и уведомлениями: **Lite** и **BIG** (со встроенным обходом блокировок ByeDPI) — [скачать APK](https://github.com/anridro/liveradar/releases/latest) | На телефоне, без NAS и компьютера |
-| [`router/`](router/) | Лёгкая версия для роутера: shell-скрипт + Telegram-бот | На роутере с Entware или OpenWrt (Keenetic, ASUS Merlin, OpenWrt) |
-| [`docs/`](docs/) | Веб-страница [anridro.github.io/liveradar](https://anridro.github.io/liveradar/): попробовать без установки. Twitch и Kick проверяются сразу, YouTube — со своим бесплатным ключом YouTube Data API (инструкция на странице). Список хранится только в вашем браузере, проверка идёт, пока вкладка открыта | В любом браузере, в том числе на телефоне |
+Все варианты установки: [INSTALL.md](INSTALL.md). Исходники браузерных расширений: [Chromium](extension/) · [Firefox](firefox/).
 
 ## Возможности
 
@@ -68,32 +81,9 @@
 
 Пишите в [Issues](https://github.com/anridro/liveradar/issues). Проще всего из самой программы: «Самодиагностика» → «Отправить на GitHub» (в приложении для Android — меню ⋮ или «Настройки» → «О приложении»; в расширении — «Настройки» внизу; на NAS — веб-страница или команда `/diag` в Telegram).
 
-## Установка коротко
+## Установка и обновление
 
-Подробно, по шагам и с частыми ошибками — в **[INSTALL.md](INSTALL.md)**.
-
-**Chrome / Edge / Яндекс / Opera:** скачайте `LiveRadar-...-chrome.zip` из [Releases](https://github.com/anridro/liveradar/releases/latest), распакуйте → `chrome://extensions` →
-**Режим разработчика** → **Загрузить распакованное** → папка `extension`.
-
-**Android:** на странице [выпусков](https://github.com/anridro/liveradar/releases/latest) скачайте на телефон
-`LiveRadar-Lite-…apk` или `LiveRadar-BIG-…apk` и установите — подробно в [`android/README.md`](android/README.md).
-
-**Firefox:** скачайте `LiveRadar-...-firefox-unsigned.zip` из [Releases](https://github.com/anridro/liveradar/releases/latest), распакуйте → `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение…** →
-`firefox/manifest.json` (до перезапуска). Насовсем — с бесплатной подписью Mozilla, см.
-[INSTALL.md](INSTALL.md#2-расширение-для-firefox).
-
-## Сервер на NAS (Docker + Telegram)
-
-Готовые инструкции: **[TerraMaster](nas/terramaster/README.md)** · **[Synology](nas/synology/README.md)** —
-установка одной вставкой настроек, программа сама скачивается и обновляется с GitHub.
-Универсальный ручной способ — в [`nas/README.md`](nas/README.md). Коротко:
-
-1. Создайте бота у [@BotFather](https://t.me/BotFather) и получите токен.
-2. Скопируйте папку `nas/app` на NAS.
-3. Запустите [`nas/docker-compose.yml`](nas/docker-compose.yml) (например, стеком в Portainer), указав токен.
-4. Напишите боту `/start`: он пришлёт ваш `chat_id`. Впишите его в `TELEGRAM_CHAT_ID`.
-
-Веб-страница откроется по адресу `http://IP-NAS:8095`.
+Подробные шаги и решения частых проблем — в [INSTALL.md](INSTALL.md). Для серверной версии используйте [инструкции NAS](nas/README.md), для роутеров — [router/README.md](router/README.md).
 
 ## Как это работает
 
