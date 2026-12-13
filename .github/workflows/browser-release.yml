@@ -1,0 +1,82 @@
+name: Browser extension release archives
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/browser-release.yml'
+      - 'extension/**'
+      - 'firefox/**'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing GitHub release tag (empty = latest)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate matching browser versions
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          chromium=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
+          firefox=$(python3 -c 'import json; print(json.load(open("firefox/manifest.json"))["version"])')
+          if [ "$chromium" != "$firefox" ]; then
+            echo "::error::Chromium and Firefox versions differ"
+            exit 1
+          fi
+          echo "version=$chromium" >> "$GITHUB_OUTPUT"
+      - name: Build browser ZIP archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          (cd extension && zip -q -r "../dist/LiveRadar-${{ steps.version.outputs.version }}-chrome.zip" . -x '*.map' '*~' '*.bak')
+          (cd firefox && zip -q -r "../dist/LiveRadar-${{ steps.version.outputs.version }}-firefox-unsigned.zip" . -x '*.map' '*~' '*.bak')
+          python3 - <<'PY'
+          import json, zipfile
+          for kind in ('chrome', 'firefox-unsigned'):
+              path = 'dist/LiveRadar-${{ steps.version.outputs.version }}-' + kind + '.zip'
+              with zipfile.ZipFile(path) as archive:
+                  assert 'manifest.json' in archive.namelist()
+                  manifest = json.loads(archive.read('manifest.json'))
+                  assert manifest['version'] == '${{ steps.version.outputs.version }}'
+                  assert archive.testzip() is None
+          PY
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveRadar-browser-${{ steps.version.outputs.version }}
+          path: dist/*
+      - name: Attach archives to existing matching release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG:-${EVENT_TAG:-}}"
+          if [ -z "$tag" ]; then
+            tag=$(gh release view --json tagName --jq .tagName)
+          fi
+          expected="android-v${{ steps.version.outputs.version }}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::notice::Release $tag does not match browser version $expected; archives are in Actions artifacts only."
+            exit 0
+          fi
+          gh release view "$tag" >/dev/null
+          gh release upload "$tag" dist/* --clobber
+          echo "Browser downloads added to release $tag"
