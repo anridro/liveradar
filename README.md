@@ -1,101 +1,75 @@
+**English** · [Русский](README.ru.md)
+
 # 🔴 LiveRadar — YouTube · Twitch · Kick
 
 <p>
-  <a href="https://github.com/anridro/liveradar/releases"><img alt="Скачиваний всего" src="https://img.shields.io/github/downloads/anridro/liveradar/total?label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9&color=2ea043"></a>
-  <a href="https://github.com/anridro/liveradar/releases/latest"><img alt="Скачиваний последней версии" src="https://img.shields.io/github/downloads/anridro/liveradar/latest/total?label=%D0%BF%D0%BE%D1%81%D0%BB%D0%B5%D0%B4%D0%BD%D1%8F%D1%8F%20%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F"></a>
-  <img alt="Посещений страницы" src="https://hits.sh/github.com/anridro/liveradar.svg?label=%D0%BF%D0%BE%D1%81%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D0%B9&color=1f6feb">
+  <a href="https://github.com/anridro/liveradar/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/anridro/liveradar/total?label=Downloads&color=2ea043"></a>
+  <a href="https://github.com/anridro/liveradar/releases/latest"><img alt="Latest release downloads" src="https://img.shields.io/github/downloads/anridro/liveradar/latest/total?label=Latest"></a>
+  <img alt="Page views" src="https://hits.sh/github.com/anridro/liveradar.svg?label=Views&color=1f6feb">
 </p>
 
-Следит за прямыми эфирами на выбранных каналах **YouTube, Twitch и Kick** и сообщает, когда эфир начался.
+Get notified when a channel you follow goes live. Choose a phone, a browser or an always-on server. The linked setup guides are in Russian.
 
-> 📥 **Как установить — пошаговая инструкция: [INSTALL.md](INSTALL.md)**
-> (Chrome, Edge, Яндекс, Opera · Firefox · Android · сервер на NAS с Telegram)
+**[Download the latest release](https://github.com/anridro/liveradar/releases/latest)** · [Installation guide](INSTALL.md) · [Try it in your browser](https://anridro.github.io/liveradar/)
 
-> 🌐 **Попробовать без установки: [anridro.github.io/liveradar](https://anridro.github.io/liveradar/)**
+## Choose a version
 
-## Выберите свою версию
-
-| Версия | Возможности | Установка |
+| Platform | What you get | Setup |
 |---|---|---|
-| 📱 **Android** | Lite / BIG, уведомления и виджет | [Скачать APK](https://github.com/anridro/liveradar/releases/latest) · [Инструкция](android/README.md) |
-| 🌐 **Браузеры** | Chrome, Edge, Яндекс Браузер, Opera, Firefox и другие | [Скачать ZIP / XPI](https://github.com/anridro/liveradar/releases/latest) · [Инструкция](INSTALL.md) |
-| 🖥️ **NAS / Docker** | Сервер 24/7, Telegram-бот, веб-интерфейс | [Инструкция для NAS](nas/README.md) |
-| 📡 **Роутеры** | Entware / OpenWrt, Telegram-бот; **тестовая версия** | [Инструкция](router/README.md) |
+| 📱 Android | Lite or BIG, notifications and a home screen widget | [APK](https://github.com/anridro/liveradar/releases/latest) · [Guide](android/README.md) |
+| 🌐 Browsers | Chrome, Edge, Yandex Browser, Opera and Firefox | [ZIP or XPI](https://github.com/anridro/liveradar/releases/latest) · [Guide](INSTALL.md) |
+| 🖥️ NAS / Docker | 24/7 monitoring, Telegram bot and web interface | [NAS guide](nas/README.md) |
+| 📡 Routers | Entware or OpenWrt with a Telegram bot | [Router guide](router/README.md) |
 
 > [!WARNING]
-> Версия LiveRadar для роутеров — тестовая сборка, пока не проверенная на реальном оборудовании. Установка и использование — на свой страх и риск.
+> The router build is experimental and has not been tested on physical hardware. Install and use it at your own risk.
 
-🌐 [Веб-версия без установки](https://anridro.github.io/liveradar/) — проверка эфиров, пока вкладка открыта; для YouTube нужен собственный ключ API.
+The [web version](https://anridro.github.io/liveradar/) monitors streams while the tab is open. It requires your own YouTube API key.
 
+## Downloads and installation
 
-## 📥 Скачать готовые версии
+- **Android** — choose the Lite or BIG APK. Both can run independently of a PC or server. BIG bundles ByeDPI for networks where YouTube is throttled.
+- **Chromium** — extract `LiveRadar-...-chrome.zip` and load the unpacked extension.
+- **Firefox** — install the Mozilla-signed `LiveRadar-...-firefox.xpi` for persistent use.
+- **NAS and routers** — follow the platform guide above. No APK or browser extension is required.
 
-- **Android:** [APK Lite и BIG](https://github.com/anridro/liveradar/releases/latest).
-- **Chromium:** файл `LiveRadar-...-chrome.zip` из [Releases](https://github.com/anridro/liveradar/releases/latest) — распакуйте и загрузите как расширение.
-- **Firefox:** подписанный Mozilla файл `LiveRadar-...-firefox.xpi` из [Releases](https://github.com/anridro/liveradar/releases/latest) — для постоянной установки.
-- **NAS и роутеры:** инструкции выше; отдельный APK или браузерное расширение не нужны.
+[Browser installation and updates](INSTALL.md) · [Chromium source](extension/) · [Firefox source](firefox/)
 
-Все варианты установки: [INSTALL.md](INSTALL.md). Исходники браузерных расширений: [Chromium](extension/) · [Firefox](firefox/).
+## Features
 
-## Возможности
+- Add YouTube handles or links using `/@handle`, `/channel/UC…`, `/c/…` or `/user/…`. For Twitch and Kick, use the channel URL or `twitch:name` and `kick:name`.
+- See the platform, stream title, category or game, viewers, start time and elapsed time. Hide a live stream until it ends without removing the channel. Removing a channel requires confirmation in settings.
+- Paste multiple links or load a text file. Import and export channel lists as TXT or JSON between the extension and the server. Duplicate detection recognizes different URLs for the same channel.
+- Set a check interval of 1–60 minutes in the extension or 5 minutes to 3 hours on Android. Pause for 30 minutes to a day or stop scheduled checks and alerts. Manual checks remain available. Quiet hours mute alerts while monitoring continues.
+- Choose Radar, Night, Twitch, Kick, Ocean, Sunset, Graphite, Terminal, Linux, Old Paper, Glass, Aero, iOS or Macintosh themes. Adjust colors, fonts and transparency, plus blur in the extension.
+- On Android, validate links, manage channels, customize the layout and follow live streams from the home screen.
+- Check for updates daily and see the version and repository link. From 2.0.0 onward the components share a version number.
 
-- YouTube: `@ник`, ссылки `/@ник`, `/channel/UC…`, `/c/…`, `/user/…`.
-- Twitch: `twitch.tv/ник` или `twitch:ник`.
-- Kick: `kick.com/ник` или `kick:ник`.
-- Уведомление о начале эфира: площадка, название, категория/игра, число зрителей, время начала.
-- Таймер «в эфире 1:23:45» у каждого идущего эфира.
-- Пакетное добавление списка ссылок и загрузка из `.txt`.
-- Экспорт и импорт списка каналов (`.txt` / `.json`); файлы совместимы между расширением и сервером.
-- Настраиваемый интервал проверки: в расширении 1–60 минут, в приложении для Android — от 5 минут до 3 часов.
-- Безопасный темп для YouTube: чтобы YouTube не ограничил ваш IP-адрес, каналы YouTube проверяются не чаще, чем позволяет их число (до 20 каналов — раз в 5 мин, до 40 — раз в 10, до 80 — раз в 15, больше — раз в 20), по одному с паузой. Сначала читается лёгкая RSS-лента канала, а страница канала открывается, только если появилось новое видео, есть запланированный эфир или канал в эфире. Если YouTube всё же отвечает отказом (403/429), проверки YouTube автоматически идут реже (до ×8) и возвращаются к обычному темпу, когда он снова отвечает. Twitch и Kick проверяются с вашим интервалом.
-- Свой ключ YouTube Data API (необязательно) — в расширении, Android-приложении и на NAS: тогда YouTube проверяется через официальный API, а не по страницам, и ваш IP-адрес не ограничивается. Ключ бесплатный (Google Cloud Console → включить «YouTube Data API v3» → «Создать ключ API»), 10 000 единиц в сутки; интервал YouTube подбирается сам, чтобы уложиться в лимит (около 50 каналов — раз в 9 мин). Если лимит исчерпан или ключ не работает, программа временно проверяет YouTube по страницам. Ключ хранится только у вас и в программу не встроен.
-- Кнопки **«Пауза»** (на 30 минут — сутки) и **«Стоп»** вверху: проверки по расписанию и уведомления останавливаются; ручная проверка работает всегда.
-- Темы оформления: «Радар», «Ночь», Twitch, Kick, «Океан», «Закат», «Графит», «Терминал», Linux, «Старая бумага», «Стекло», «Аэро», iOS, «Макинтош»; свои цвета, шрифт, эффект стекла/Аэро/iOS с регулировкой прозрачности (в расширении — и размытия).
-- Проверка на повторы: тот же канал, добавленный разными ссылками (`@ник` и `/channel/UC…`), не добавится второй раз; найденные повторы показываются один раз и убираются кнопкой «Убрать повторы» в настройках.
-- **Режим тишины** в настройках: каждый день в одно и то же время (например, 23:00–08:00) уведомления не приходят, проверки и список эфиров работают.
-- ✕ на плашке эфира скрывает этот эфир до его конца, канал остаётся в списке. Удалить канал можно только в настройках, с подтверждением.
-- Номер версии, проверка обновлений (раз в сутки сама) и ссылка на репозиторий. С версии 2.0.0 у всех частей LiveRadar (расширения, Android, NAS, роутер) общий номер версии: одинаковый номер — одинаковый набор возможностей.
-- **Самодиагностика**: журнал ошибок и отчёт (версия, разрешения, сеть, доступность YouTube/Twitch/Kick). Кнопка «Отправить на GitHub» открывает уже заполненную [форму отчёта об ошибке](https://github.com/anridro/liveradar/issues/new?template=bug.yml); имён каналов в отчёте нет.
-- Без API-ключей: YouTube и Twitch работают сразу. Для Kick на сервере обычно нужен бесплатный ключ — пошаговая инструкция в [`nas/README.md`](nas/README.md#kick-подключение-ключ-api).
+### Polling and API keys
 
-Только приложение для Android:
-- виджет «В эфире» на рабочий стол и уведомления на телефоне без сервера и компьютера;
-- проверка ссылок при добавлении, вкладка «Настройки» (правка и удаление ссылок, темы, свои цвета, размер шрифта);
-- версия **BIG** со встроенным обходом блокировок ByeDPI, если YouTube замедляет провайдер.
+YouTube and Twitch work without keys in the installed clients. The server usually requires a free [Kick API key](nas/README.md#kick-подключение-ключ-api).
 
-## 🖥️ LiveRadar для NAS — сервер 24/7
+YouTube checks are staggered. The minimum interval is 5 minutes for up to 20 channels, 10 for up to 40, 15 for up to 80 and 20 for larger lists. LiveRadar checks RSS first and loads channel pages for new videos, scheduled streams or active streams. HTTP 403 or 429 increases the interval up to eightfold until requests succeed again. Twitch and Kick use your chosen interval.
 
-Следите за эфирами YouTube, Twitch и Kick независимо от открытого браузера. Сервер отправляет уведомления в Telegram с превью и кнопкой «Смотреть», поддерживает управление каналами через бота и веб-интерфейс.
+The extension, Android app and NAS server can use your own YouTube Data API v3 key. Enable the API in Google Cloud Console and create a key. The scheduler budgets for 10,000 units per day, roughly one check every nine minutes for 50 channels. If the key fails or the quota runs out, LiveRadar temporarily returns to page checks. Your key stays on your device.
 
-| Устройство | Инструкция |
+## 🖥️ LiveRadar on a NAS
+
+Run monitoring without an open browser. Telegram notifications include a preview and a Watch button, followed by an end-of-stream notice. Manage channels in the web interface or with `/live`, `/list`, `/add`, `/del`, `/check`, `/interval` and `/export`.
+
+| Host | Setup |
 |---|---|
-| **TerraMaster** | [Установка на TOS](nas/terramaster/README.md) |
-| **Synology** | [Установка на DSM](nas/synology/README.md) |
-| **Другой NAS с Docker** | [Универсальная инструкция](nas/README.md) |
-| **Без NAS** | [Windows, Raspberry Pi, Android](nas/STANDALONE.md) |
+| TerraMaster | [TOS](nas/terramaster/README.md) |
+| Synology | [DSM](nas/synology/README.md) |
+| Other Docker hosts | [General NAS guide](nas/README.md) |
+| No NAS | [Windows, Raspberry Pi or Android](nas/STANDALONE.md) |
 
-Для TerraMaster и Synology предусмотрены варианты установки одной вставкой настроек с автоматической загрузкой программы с GitHub.
+The TerraMaster and Synology guides include configurations that fetch the software from GitHub automatically.
 
-Только серверная версия:
-- уведомления в Telegram с превью и кнопкой «Смотреть», сообщение об окончании эфира;
-- управление через бота: `/live`, `/list`, `/add`, `/del`, `/check`, `/interval`, `/export`;
-- веб-страница со списком каналов и настройками.
+## Troubleshooting and feedback
 
-## Ошибки и пожелания
+[Open an issue](https://github.com/anridro/liveradar/issues) or use **Self-diagnostics → Send to GitHub** to open a [prefilled report](https://github.com/anridro/liveradar/issues/new?template=bug.yml). It includes version, permissions, network and platform checks but omits channel names. Find diagnostics in the Android overflow menu or Settings → About, at the bottom of extension settings, or on the server web page and via Telegram `/diag`.
 
-Пишите в [Issues](https://github.com/anridro/liveradar/issues). Проще всего из самой программы: «Самодиагностика» → «Отправить на GitHub» (в приложении для Android — меню ⋮ или «Настройки» → «О приложении»; в расширении — «Настройки» внизу; на NAS — веб-страница или команда `/diag` в Telegram).
+## How detection works
 
-## Установка и обновление
-
-Подробные шаги и решения частых проблем — в [INSTALL.md](INSTALL.md). Для серверной версии используйте [инструкции NAS](nas/README.md), для роутеров — [router/README.md](router/README.md).
-
-## Как это работает
-
-- **YouTube:** страница `youtube.com/@канал/streams`, из встроенного JSON (`ytInitialData`) ищется видео
-  с меткой «В эфире»; время начала — со страницы видео. Код: `parseChannelPage` в `extension/background.js`
-  и `nas/app/server.js`.
-- **Twitch:** тот же запрос GraphQL, что делает сайт twitch.tv (без ключей); запасной вариант — страница канала.
-- **Kick:** внутренний API `kick.com/api/v2/channels/<ник>` либо официальный API `api.kick.com` с ключом.
-
-Код Twitch и Kick — в общем файле `platforms.js` (одинаковые копии в `extension/` и `nas/app/`).
-Сайты периодически меняют разметку; если эфиры перестали определяться, правится соответствующий разбор.
+YouTube detection reads `ytInitialData` from the channel streams page and gets start times from the video page. See `parseChannelPage` in `extension/background.js` and `nas/app/server.js`. Twitch uses the site's GraphQL request with a channel-page fallback. Kick uses `kick.com/api/v2/channels/<name>` or the official API with a key. Both use copies of `platforms.js` in `extension/` and `nas/app/`. Site changes can require parser updates.
