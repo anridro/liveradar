@@ -70,6 +70,15 @@ The TerraMaster and Synology guides include configurations that fetch the softwa
 
 [Open an issue](https://github.com/anridro/liveradar/issues) or use **Self-diagnostics → Send to GitHub** to open a [prefilled report](https://github.com/anridro/liveradar/issues/new?template=bug.yml). It includes version, permissions, network and platform checks but omits channel names. Find diagnostics in the Android overflow menu or Settings → About, at the bottom of extension settings, or on the server web page and via Telegram `/diag`.
 
+## Support the project
+
+LiveRadar is free and ad-free. You can support it on [Boosty](https://boosty.to/anridro). For USDT donations, match the network and address exactly. Transfers to the wrong address or network may be lost.
+
+| Network | Address |
+|---|---|
+| **TRON (TRC20)** | `TPWYFSkfRvgfuWxnu4uxaJnJhthtBYAEPG` |
+| **Ethereum (ERC20)** | `0x0c62fCa2812d196F8502415bE695035ac796d2B2` |
+
 ## How detection works
 
 YouTube detection reads `ytInitialData` from the channel streams page and gets start times from the video page. See `parseChannelPage` in `extension/background.js` and `nas/app/server.js`. Twitch uses the site's GraphQL request with a channel-page fallback. Kick uses `kick.com/api/v2/channels/<name>` or the official API with a key. Both use copies of `platforms.js` in `extension/` and `nas/app/`. Site changes can require parser updates.
